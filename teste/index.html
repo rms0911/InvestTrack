@@ -5073,7 +5073,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v70.87";
+const APP_VER = "v70.88";
 
 const APP_BUILD = () => TEM_SEED_EMBUTIDO() ? "com SEED" : "sem dados";
 
@@ -7257,6 +7257,15 @@ const fetchSig = (url, sig) => sig && sig.ctrl ? fetch(url, {
  signal: sig.ctrl.signal
 }) : fetch(url);
 
+function ehErroRede(e) {
+ if (!e || e.name === "AbortError") return false;
+ return /failed to fetch|networkerror|load failed|network request failed/i.test(String(e.message || e));
+}
+
+function textoSemResposta(quem) {
+ return quem + " não respondeu (fora do ar ou sem conexão) — tente de novo mais tarde";
+}
+
 const espera = (ms, sig) => new Promise(r => {
  if (cancelado(sig)) return r();
  const t = setTimeout(() => {
@@ -7270,7 +7279,7 @@ const espera = (ms, sig) => new Promise(r => {
 });
 
 async function buscaIdxBCB(ymIni, anoFim, onMsg, sig) {
- const out = {}, erros = [];
+ const out = {}, erros = [], semResp = [];
  const janelas = janelasSGS(ymIni, anoFim);
  for (const base of RF_BASES) {
   if (cancelado(sig)) break;
@@ -7296,13 +7305,16 @@ async function buscaIdxBCB(ymIni, anoFim, onMsg, sig) {
      if (!isNaN(v)) tab[p[2] + "-" + p[1]] = v;
     });
    } catch (e) {
-    erros.push(base + ": " + e.message);
+    if (ehErroRede(e)) {
+     if (semResp.indexOf(base) < 0) semResp.push(base);
+    } else erros.push(base + ": " + e.message);
     houveErro = true;
    }
   }
   const n = Object.keys(tab).length;
   if (n) out[base] = tab; else if (!houveErro) erros.push(base + ": nenhum dado no período");
  }
+ if (semResp.length) erros.unshift(textoSemResposta("Banco Central") + " · " + semResp.join(", ") + " ficam com os índices já gravados");
  return {
   p: out,
   erros: erros
@@ -7368,7 +7380,7 @@ async function buscaPtaxDia(dataISO, sig, hoje) {
   out.dCompra = b.dia;
   if (!a.v || !b.v) out.erro = "Sem PTAX publicada até " + fDate(dataISO) + ".";
  } catch (e) {
-  out.erro = "PTAX: " + e.message;
+  out.erro = "PTAX: " + (ehErroRede(e) ? textoSemResposta("o Banco Central") : e.message);
  }
  return out;
 }
@@ -7407,7 +7419,7 @@ async function buscaFxBCB(ymIni, anoFim, onMsg, sig, hoje) {
     if (!isNaN(v)) diario[p[2] + "-" + p[1] + "-" + p[0]] = v;
    });
   } catch (e) {
-   erros.push("PTAX: " + e.message);
+   erros.push("PTAX: " + (ehErroRede(e) ? textoSemResposta("o Banco Central") : e.message));
   }
  }
  const tab = {}, datas = {};
@@ -13322,6 +13334,9 @@ const TWELVE_US_SYM = {};
 function limpaErroApi(txt) {
  if (!txt) return "sem cotação";
  const t = String(txt);
+ if (ehErroRede({
+  message: t
+ })) return textoSemResposta("a fonte");
  if (/per second|sparingly|spreading/i.test(t)) return "limite de frequência — aguarde alguns segundos e tente de novo";
  if (/25 requests per day|per day/i.test(t)) return "limite diário atingido (25/dia)";
  if (/premium|subscribe|upgrade/i.test(t)) return "símbolo requer plano pago";
@@ -13555,7 +13570,7 @@ async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
    }
    erros.push("Dólar: " + (d && (d.status || d.message) || "sem cotação"));
   } catch (e) {
-   erros.push("Dólar: " + e.message);
+   erros.push("Dólar: " + (ehErroRede(e) ? textoSemResposta("a AwesomeAPI") : e.message));
   }
   return {
    classe: classe,
@@ -14010,7 +14025,7 @@ async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
     }
    }
   } catch (e) {
-   erros.push("Cripto: " + e.message);
+   erros.push("Cripto: " + (ehErroRede(e) ? textoSemResposta("a AwesomeAPI") : e.message));
   }
   if (Object.keys(prices).length) {
    dispatch({
