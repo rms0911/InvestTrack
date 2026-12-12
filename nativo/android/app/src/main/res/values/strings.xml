@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">InvestTrack</string>
+    <string name="title_activity_main">InvestTrack</string>
+    <string name="package_name">io.github.rms0911.investtrack</string>
+    <string name="custom_url_scheme">io.github.rms0911.investtrack</string>
+</resources>

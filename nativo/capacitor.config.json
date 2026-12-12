@@ -1,0 +1,14 @@
+{
+  "appId": "io.github.rms0911.investtrack",
+  "appName": "InvestTrack",
+  "webDir": "www",
+  "server": {
+    "url": "https://rms0911.github.io/InvestTrack/",
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "appendUserAgent": "InvestTrackApp"
+  },
+  "zoomEnabled": true
+}
