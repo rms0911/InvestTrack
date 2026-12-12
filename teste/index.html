@@ -3525,18 +3525,18 @@ function autoBackupNativo(st, forcar) {
    pasta: a.pasta,
    ok: false,
    erro: nuvemFala(e)
-  } ]))), Promise.resolve([])).then(res => {
+  } ]))), Promise.resolve([])).then(res => (alvos.some(a => a.chave === NUVEM_K) ? testaConexao() : Promise.resolve(true)).then(on => {
    const ok = res.every(x => x.ok);
    const o = {
     h: ok ? h : ant.h || "",
     ok: ok,
     em: Date.now(),
     res: res,
-    semRede: semConexao()
+    semRede: !on
    };
    autoGuarda(o);
    return o;
-  });
+  }));
  }).catch(e => {
   const o = {
    ...ant,
@@ -5298,7 +5298,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v70.91";
+const APP_VER = "v70.92";
 
 const APP_BUILD = temDados => TEM_SEED_EMBUTIDO() ? "com SEED" : temDados ? "" : "sem dados";
 
@@ -7497,6 +7497,62 @@ function semConexao() {
  } catch (e) {
   return false;
  }
+}
+
+const SONDA_URLS = [ "https://www.gstatic.com/generate_204", "https://cloudflare.com/cdn-cgi/trace" ];
+
+const SONDA_MS = 4e3;
+
+function testaConexao() {
+ if (semConexao()) return Promise.resolve(false);
+ if (typeof fetch !== "function") return Promise.resolve(true);
+ const uma = u => new Promise((ok, nao) => {
+  let feito = false;
+  const t = setTimeout(() => {
+   if (!feito) {
+    feito = true;
+    nao(new Error("prazo"));
+   }
+  }, SONDA_MS);
+  Promise.resolve().then(() => fetch(u + "?t=" + Date.now(), {
+   mode: "no-cors",
+   cache: "no-store"
+  })).then(() => {
+   if (!feito) {
+    feito = true;
+    clearTimeout(t);
+    ok(true);
+   }
+  }, e => {
+   if (!feito) {
+    feito = true;
+    clearTimeout(t);
+    nao(e);
+   }
+  });
+ });
+ return new Promise(res => {
+  let falhas = 0;
+  SONDA_URLS.forEach(u => uma(u).then(() => res(true), () => {
+   if (++falhas === SONDA_URLS.length) res(false);
+  }));
+ });
+}
+
+function msgNuvemGravada(o) {
+ const base = (o.fixo ? "Substituído " : "Gravado ") + o.nome + " em " + o.pasta + "." + (o.semRede ? AVISO_NUVEM_OFFLINE : sufixoData(o.tsNuv));
+ if (!o.tbLocal) return {
+  c: "ok",
+  t: base
+ };
+ if (!o.erroLoc) return {
+  c: "ok",
+  t: base + " Cópia local " + (o.fixo ? "substituída" : "gravada") + " em " + (o.locNome || "pasta local") + "." + sufixoData(o.tsLoc)
+ };
+ return {
+  c: "err",
+  t: base + " A CÓPIA LOCAL NÃO saiu: " + o.erroLoc + " O backup da nuvem está gravado; para ter a cópia local, use o " + o.rotExp + " no card acima."
+ };
 }
 
 function ehErroRede(e) {
@@ -10086,14 +10142,14 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     <p>• <strong>IOF:</strong> incide apenas em resgates com menos de 30 dias corridos</p>
     <p>• <strong>Resgate parcial:</strong> consome os lotes mais antigos primeiro (PEPS), com IR próprio de cada lote na data da baixa</p>
 
-    <p className="mt-2">🏛️ <strong>Bens e Direitos</strong> — o valor a declarar é o
+    <p className="mt-2">🏛️ <strong>Bens e Direitos</strong> — o valor a declarar é o${" "}
     ${b("valor investido")} (custo de aquisição) em 31/12, ${b("não")} o valor de mercado
     nem o bruto atualizado. Renda Fixa não sofre atualização patrimonial: o saldo só muda
     quando entra aporte ou sai resgate.</p>
     ${rfGr.bd.map(rfLinhaCod)}
     ${rfNadaBD}
 
-    <p className="mt-2">💰 <strong>Rendimentos</strong> — o valor a declarar é o
+    <p className="mt-2">💰 <strong>Rendimentos</strong> — o valor a declarar é o${" "}
     ${b("rendimento líquido")}: bruto menos o IR retido na fonte e o IOF. Não é o bruto,
     e não é o valor creditado na conta.</p>
     <p>${b("Só entra em Rendimentos o que virou dinheiro no ano")} — resgate parcial,
@@ -10105,7 +10161,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     ${rfGrupoCod("Isentos e Não Tributáveis", rfGr.is)}
     ${rfNadaRD}
 
-    <p className="mt-2 text-slate-400">Códigos da vigência de ${fDate(rfGr.de)}, lidos de
+    <p className="mt-2 text-slate-400">Códigos da vigência de ${fDate(rfGr.de)}, lidos de${" "}
     ${CAMINHO_COD_IRPF_RF}. O ${b("informe da instituição")} é sempre o valor oficial — o
     quadro do relatório serve para conferir.</p>
   <//>`;
@@ -10322,8 +10378,8 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  const rfRotTx = rfPos && rfPos.temTaxaLote ? rfTxLbl + " " + fTxRF(rfPos.taxaMin) + "% a " + fTxRF(rfPos.taxaMax) + "% a.a." : rfPos ? rfPos.rotulo : "";
  const rfLegLiq = rfPos && rfPos.custodia > 0 ? html`<p className="text-[10px] text-slate-400 mb-3 leading-relaxed">
     <b>Líquido creditado</b> é o que a corretora deposita no resgate: bruto menos IOF e IR, e nada
-    mais — é o valor que aparece no extrato da corretora. O <b>líquido econômico</b>
-    desconta também a custódia da B3, e é o número que a corretora exibe na <b>posição em aberto</b>,
+    mais — é o valor que aparece no extrato da corretora. O <b>líquido econômico</b> desconta
+    também a custódia da B3, e é o número que a corretora exibe na <b>posição em aberto</b>,
     porque ali a tarifa está provisionada. A custódia não sai do resgate; sai do saldo.
   </p>` : null;
  const rfCondicao = rfPos ? html`<p className="text-[11px] text-slate-500 mb-3">
@@ -10999,7 +11055,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
            </select>`)}
       </div>
       ${setorVivo ? null : notaSemSetor((AT[clsEfetiva(ativoVivo)] || {}).label || clsEfetiva(ativoVivo), !setoresM.length, true)}
-      <p className="text-[10px] text-slate-400">Campos cadastrais — gravados na hora, sem botão salvar. Não entram em nenhum cálculo, por isso continuam editáveis mesmo em ativo liquidado.
+      <p className="text-[10px] text-slate-400">Campos cadastrais — gravados na hora, sem botão salvar. Não entram em nenhum cálculo, por isso continuam editáveis mesmo em ativo liquidado.${" "}
         ${ehRFcod ? html`<${Fragment}>O <b>Código IRPF</b> vem de <b>${CAMINHO_COD_IRPF_RF}</b> e é resolvido pelo <b>Tipo</b> do título — em Renda Fixa a ficha muda de um papel para outro, então o código é do tipo, não da classe.</${Fragment}>` : html`<${Fragment}>O <b>Código IRPF</b> é a exceção: ele vem de <b>${CAMINHO_COD_IRPF}</b> e vale para a classe inteira, então se edita lá — e uma vez só.</${Fragment}>`}
         ${" "}A <b>Corretora</b> se escolhe da lista de <b>${CAMINHO_CORR}</b>, e o <b>CNPJ</b> dela vem junto — por isso não se digita aqui: corrigiu lá, corrige em todos os ativos.
         ${" "}O <b>País</b> começa no padrão da classe e só passa a ser gravado quando você trocar; a lista sai de <b>${CAMINHO_PAIS_IRPF}</b>.
@@ -15747,8 +15803,8 @@ function IRClasseRF({state: state, ano: ano, aberta: aberta, onToggle: onToggle}
     ${cab}
     <div className="border-t border-slate-100">
       <div className="bg-slate-50 px-4 py-3 text-[11px] text-slate-500 leading-relaxed space-y-1">
-        <p><b>Renda Fixa não apura ganho de capital — e isso não é omissão.</b>
-        O IR é <b>retido na fonte</b> no resgate, em tributação exclusiva e definitiva:
+        <p><b>Renda Fixa não apura ganho de capital — e isso não é omissão.</b> O IR
+        é <b>retido na fonte</b> no resgate, em tributação exclusiva e definitiva:
         não há DARF mensal a pagar nem apuração a fazer.</p>
         <p>Por isso o prejuízo de Renda Fixa <b>não compensa</b> com lucro de ações, FIIs ou
         ETFs — são regimes separados, e misturá-los na apuração seria erro de declaração.</p>
@@ -19515,7 +19571,7 @@ function VigenciaBox({titulo: titulo, icone: icone, cor: cor, descricao: descric
         Salvar</button>
     </div>
     <p className="text-[10px] text-slate-400">
-      ${cps.every(ehTxt) ? 'O que for digitado aqui entra literalmente no texto de orientação — inclua a palavra "código" ou "grupo".' : "Percentuais são digitados em % e valores em moeda com centavos."}
+      ${cps.every(ehTxt) ? 'O que for digitado aqui entra literalmente no texto de orientação — inclua a palavra "código" ou "grupo".' : "Percentuais são digitados em % e valores em moeda com centavos."}${" "}
       Eventos anteriores à data seguem com a vigência da época.</p>
 
     ${extraFim}
@@ -19640,8 +19696,8 @@ function BcbCfgBox({cfg: cfg, idx: idx, fxMes: fxMes, onSalvar: onSalvar, aberto
  }}>
       <p className="text-xs text-slate-400 leading-relaxed">
         De qual mês o app começa a puxar as duas séries do Banco Central: os <b>índices da
-        Renda Fixa</b> (tabela da tela de Renda Fixa) e o <b>câmbio mensal do IRPF</b>
-        (tabela de Estados Unidos, congelada até 2023). Baixar a data só faz o próximo <b>Atualizar</b> trazer
+        Renda Fixa</b> (tabela da tela de Renda Fixa) e o <b>câmbio mensal do IRPF</b> (tabela
+        de Estados Unidos, congelada até 2023). Baixar a data só faz o próximo <b>Atualizar</b> trazer
         mais meses para trás — nada é apagado e mês já preenchido continua onde está.
       </p>
       <div className="grid sm:grid-cols-2 gap-3">
@@ -20604,7 +20660,7 @@ function RiscoBox({dispatch: dispatch, aberto: aberto, onToggle: onToggle}) {
                   exemplo</b>: o único caminho de volta é importar um backup.`}
         </p>
         <p className="text-[11px] text-rose-700 leading-relaxed mt-1.5">
-          Antes de continuar, use o <b>botão de backup</b> do card acima. ${temSeed ? "" : "Sem um arquivo salvo, não há volta."}
+          Antes de continuar, use o <b>botão de backup</b> do card acima. ${temSeed ? "" : "Sem um arquivo salvo, não há volta."}${" "}
           As pastas escolhidas para backup <b>não são esquecidas</b> por esta ação, e
           <b>nenhum arquivo já gravado nelas é apagado</b>.
         </p>
@@ -20798,8 +20854,8 @@ function BackupBox({state: state, dispatch: dispatch, aberto: aberto, onToggle: 
   display: !recolhivel || aberto ? "" : "none"
  }}>
     ${fixo ? html`<p className="text-xs text-slate-400 leading-relaxed">
-        Os dados ficam salvos automaticamente neste navegador/dispositivo. Use <strong>${rotExp}</strong>
-        para manter <b> um único arquivo sempre atualizado</b>, substituído a cada
+        Os dados ficam salvos automaticamente neste navegador/dispositivo. Use <strong>${rotExp}</strong> para
+        manter <b> um único arquivo sempre atualizado</b>, substituído a cada
         gravação, ou para levar os dados a outro dispositivo. Use <strong>Importar Backup</strong> para
         voltar a ele — isso substitui tudo que está salvo aqui agora.
       </p>` : html`<p className="text-xs text-slate-400 leading-relaxed">
@@ -20829,7 +20885,7 @@ function BackupBox({state: state, dispatch: dispatch, aberto: aberto, onToggle: 
             o navegador. Escolhendo uma pasta aqui, ele passa a <b>gravar direto nela</b>,
             e o <b>Importar Backup</b> abre o seletor já nessa pasta quando o navegador permite.
             A pasta fica guardada <b>neste aparelho</b> e <b>não viaja no arquivo de backup</b> —
-            noutro aparelho os dados chegam completos e a pasta se escolhe de novo.
+            noutro aparelho os dados chegam completos e a pasta se escolhe de novo.${" "}
             ${fixo ? html`<${Fragment}>Com a chave acima ligada, toda gravação usa o mesmo nome e
                  <b> substitui o arquivo anterior desta pasta</b> — o que estava nele se perde.</${Fragment}>` : html`<${Fragment}>Cada backup é um arquivo novo: <b>nada é apagado</b>.</${Fragment}>`}</p>
           <div className="flex items-center gap-2 text-xs">
@@ -21003,7 +21059,7 @@ function NuvemBox({state: state, dispatch: dispatch, locH: locH, locNome: locNom
    return;
   }
   const nome = backupNome(fixo ? "fixo" : "novo"), texto = backupTexto(state);
-  let dir = null, erroLoc = "", tsNuv = null, tsLoc = null;
+  let dir = null, erroLoc = "", tsNuv = null, tsLoc = null, semRede = false;
   const r = criaRelogio(setOcupado, setEtapa, setMsg);
   const passo = r.passo, fim = r.fim;
   passo("lendo a pasta guardada", () => nuvemLe()).then(h => {
@@ -21019,20 +21075,23 @@ function NuvemBox({state: state, dispatch: dispatch, locH: locH, locNome: locNom
    }).catch(e => {
     erroLoc = nuvemFala(e);
    });
+  }).then(() => testaConexao()).then(on => {
+   semRede = !on;
   }).then(() => {
    if (fim()) {
     setPasta(dir.name);
-    const base = (fixo ? "Substituído " : "Gravado ") + nome + " em " + dir.name + "." + sufixoData(tsNuv) + (semConexao() ? AVISO_NUVEM_OFFLINE : "");
-    if (!tbLocal) setMsg({
-     c: "ok",
-     t: base
-    }); else if (!erroLoc) setMsg({
-     c: "ok",
-     t: base + " Cópia local " + (fixo ? "substituída" : "gravada") + " em " + (locNome || "pasta local") + "." + sufixoData(tsLoc)
-    }); else setMsg({
-     c: "err",
-     t: base + " A CÓPIA LOCAL NÃO saiu: " + erroLoc + " O backup da nuvem está gravado; para ter a cópia local, " + "use o " + rotExp + " no card acima."
-    });
+    setMsg(msgNuvemGravada({
+     fixo: fixo,
+     nome: nome,
+     pasta: dir.name,
+     tsNuv: tsNuv,
+     semRede: semRede,
+     tbLocal: tbLocal,
+     erroLoc: erroLoc,
+     locNome: locNome,
+     tsLoc: tsLoc,
+     rotExp: rotExp
+    }));
    }
   }).catch(e => {
    if (fim()) setMsg({
@@ -21073,13 +21132,13 @@ function NuvemBox({state: state, dispatch: dispatch, locH: locH, locNome: locNom
           Escolha uma pasta dentro do <b>Google Drive</b>: ele aparece na lista de locais do
           seletor do sistema, e o que for gravado ali sincroniza sozinho.
           A pasta fica guardada <b>neste aparelho</b> e <b>não viaja no arquivo de backup</b> —
-          noutro aparelho os dados chegam completos e a pasta se escolhe de novo.
+          noutro aparelho os dados chegam completos e a pasta se escolhe de novo.${" "}
           ${fixo ? html`<${Fragment}>Com a chave <b>Sobrescrever sempre o mesmo arquivo</b> ligada,
                toda gravação usa o nome <b>${backupNome("fixo")}</b> e
                <b> substitui o arquivo anterior</b>, aqui e na cópia local. O Drive guarda o
                histórico de versões do arquivo, mas voltar a uma delas é pela tela do Drive,
                não por aqui.<//>` : html`<${Fragment}>Cada backup é um arquivo novo: <b>nada é apagado</b>.</${Fragment}>`}
-          ${ehNativo() ? "No app a permissão da pasta fica guardada: não há confirmação a cada sessão." : "Na primeira vez de cada sessão o navegador pede para confirmar a gravação."}
+          ${" "}${ehNativo() ? "No app a permissão da pasta fica guardada: não há confirmação a cada sessão." : "Na primeira vez de cada sessão o navegador pede para confirmar a gravação."}${" "}
           Para <b>restaurar</b>, o botão de importar abre o mesmo seletor — e aceita arquivo de
           qualquer pasta, não só da escolhida.</p>
         <div className="flex items-center gap-2 text-xs">
