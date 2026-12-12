@@ -5073,9 +5073,9 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v70.88";
+const APP_VER = "v70.89";
 
-const APP_BUILD = () => TEM_SEED_EMBUTIDO() ? "com SEED" : "sem dados";
+const APP_BUILD = temDados => TEM_SEED_EMBUTIDO() ? "com SEED" : temDados ? "" : "sem dados";
 
 function primeiroMesDado(state) {
  let min = "";
@@ -20710,7 +20710,7 @@ function useSync(state, dispatch) {
  };
 }
 
-function Sidebar({page: page, setPage: setPage, lastSync: lastSync, sync: sync}) {
+function Sidebar({page: page, setPage: setPage, lastSync: lastSync, sync: sync, temDados: temDados}) {
  const syncing = !!sync.ativo;
  const onSync = () => sync.roda("ALL");
  const [open, setOpen] = useState({
@@ -21055,7 +21055,7 @@ function Sidebar({page: page, setPage: setPage, lastSync: lastSync, sync: sync})
   color: "#334155",
   fontSize: 10,
   marginTop: "2px"
- }}>InvestTrack · ${APP_VER} · ${APP_BUILD()}</div>
+ }}>InvestTrack · ${APP_VER}${APP_BUILD(temDados) ? " · " + APP_BUILD(temDados) : ""}</div>
       </div>`}
     </div>
   </aside>`;
@@ -21184,7 +21184,7 @@ function App() {
   minHeight: "100vh",
   background: "#f8fafc"
  }}>
-    <${Sidebar} page=${page} setPage=${setPage} lastSync=${state.lastSync} sync=${sync}/>
+    <${Sidebar} page=${page} setPage=${setPage} lastSync=${state.lastSync} sync=${sync} temDados=${(state.assets || []).length > 0}/>
     <main style=${{
   flex: 1,
   padding: "24px",
