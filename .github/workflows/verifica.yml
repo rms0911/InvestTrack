@@ -1,0 +1,8 @@
+# Teste de permissão (Fase 2, CLAUDE.md §91): só roda à mão, não faz nada além de um eco.
+name: verifica
+on: workflow_dispatch
+jobs:
+  ok:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "robô do GitHub disponível"
