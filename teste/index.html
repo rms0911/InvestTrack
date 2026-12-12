@@ -3531,7 +3531,8 @@ function autoBackupNativo(st, forcar) {
     h: ok ? h : ant.h || "",
     ok: ok,
     em: Date.now(),
-    res: res
+    res: res,
+    semRede: semConexao()
    };
    autoGuarda(o);
    return o;
@@ -5297,7 +5298,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v70.90";
+const APP_VER = "v70.91";
 
 const APP_BUILD = temDados => TEM_SEED_EMBUTIDO() ? "com SEED" : temDados ? "" : "sem dados";
 
@@ -7478,12 +7479,75 @@ function criaSinal() {
 const cancelado = sig => !!(sig && sig.cancelado);
 
 const fetchSig = (url, sig) => sig && sig.ctrl ? fetch(url, {
+ cache: "no-store",
  signal: sig.ctrl.signal
-}) : fetch(url);
+}) : fetch(url, {
+ cache: "no-store"
+});
+
+const TXT_SEM_CONEXAO = "Sem conexão com a internet — as cotações não foram atualizadas.";
+
+const TXT_SEM_RESPOSTA = "Nenhuma fonte respondeu (sem conexão ou fora do ar) — as cotações não foram atualizadas.";
+
+const AVISO_NUVEM_OFFLINE = " Sem conexão agora — o arquivo ficou no aparelho e o Google Drive envia quando a internet voltar.";
+
+function semConexao() {
+ try {
+  return typeof navigator !== "undefined" && !!navigator && navigator.onLine === false;
+ } catch (e) {
+  return false;
+ }
+}
 
 function ehErroRede(e) {
  if (!e || e.name === "AbortError") return false;
- return /failed to fetch|networkerror|load failed|network request failed/i.test(String(e.message || e));
+ return /failed to fetch|networkerror|load failed|network request failed|err_internet_disconnected|err_name_not_resolved|err_network_changed|err_connection|internet connection appears to be offline|network connection was lost/i.test(String(e.message || e));
+}
+
+function ehErroTextoRede(s) {
+ const t = String(s || "");
+ return /não respondeu \(fora do ar ou sem conexão\)/.test(t) || ehErroRede({
+  message: t
+ });
+}
+
+function marcaRede(res) {
+ if (!res || res.cancelado || res.semConexao) return res;
+ const reais = (res.erros || []).filter(e => !/^Nenhum|^Nenhuma/.test(e));
+ if (res.n === 0 && reais.length && reais.every(ehErroTextoRede)) return {
+  ...res,
+  erros: [],
+  semResposta: true
+ };
+ return res;
+}
+
+function textoSyncCurto(res) {
+ if (!res) return null;
+ if (res.semConexao) return {
+  t: "err",
+  v: "⚠ Sem conexão — nada atualizado"
+ };
+ if (res.semResposta) return {
+  t: "err",
+  v: "⚠ Nenhuma fonte respondeu"
+ };
+ if (res.cancelado) return {
+  t: "info",
+  v: "⏹ Cancelado — " + res.n + " atualizada(s)"
+ };
+ if (res.n === 0 && (res.erros || []).length) return {
+  t: "err",
+  v: "⚠ Nada atualizado — ver Cotações"
+ };
+ if ((res.erros || []).length) return {
+  t: "ok",
+  v: "✓ " + res.n + " atualizada(s) · com avisos"
+ };
+ return {
+  t: "ok",
+  v: "✓ " + res.n + " atualizada(s)"
+ };
 }
 
 function textoSemResposta(quem) {
@@ -13713,15 +13777,21 @@ const ehCotaTwelve = (r, d) => {
 const ehCotaAwesome = (r, d) => !!(r && r.status === 429 || d && +d.status === 429 || /quota|limit/i.test(String((d && (d.code || "")) + " " + (d && (d.message || "")))));
 
 async function syncClasse(state, dispatch, classe, onMsg, sig) {
+ if (semConexao()) return {
+  n: 0,
+  erros: [],
+  cancelado: false,
+  semConexao: true
+ };
  const r = await syncClasseNu(state, dispatch, classe, onMsg, sig);
  return cancelado(sig) ? {
   ...r,
   erros: [],
   cancelado: true
- } : {
+ } : marcaRede({
   ...r,
   cancelado: false
- };
+ });
 }
 
 async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
@@ -14340,6 +14410,12 @@ function resumeErros(erros, limite) {
 }
 
 async function syncCotacoes(state, dispatch, onMsg, sig) {
+ if (semConexao()) return {
+  n: 0,
+  erros: [],
+  cancelado: false,
+  semConexao: true
+ };
  const ordem = [ "FX", "ACAO", "FII", "ETF_IR", "ETF_US", "RENDA_FIXA", "CRIPTO" ];
  let n = 0;
  const erros = [];
@@ -14359,12 +14435,13 @@ async function syncCotacoes(state, dispatch, onMsg, sig) {
   res.erros.forEach(e => {
    if (!/^Nenhum|^Nenhuma/.test(e)) erros.push(e);
   });
+  if (res.semResposta) erros.push((c === "FX" ? "Dólar" : AT[c] && AT[c].short || c) + ": " + textoSemResposta("a fonte"));
  }
- return {
+ return marcaRede({
   n: n,
   erros: cancelado(sig) ? [] : erros,
   cancelado: cancelado(sig)
- };
+ });
 }
 
 function LacunasCard({state: state, dispatch: dispatch}) {
@@ -14515,7 +14592,13 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
   }));
   if (!res) return;
   const nome = nomeCls(classe);
-  if (res.cancelado) setMsg(fimCancelado(nome + ": ", res.n)); else if (res.n === 0 && res.erros.length) setMsg({
+  if (res.semConexao) setMsg({
+   t: "err",
+   v: nome + ": " + TXT_SEM_CONEXAO
+  }); else if (res.semResposta) setMsg({
+   t: "err",
+   v: nome + ": " + TXT_SEM_RESPOSTA
+  }); else if (res.cancelado) setMsg(fimCancelado(nome + ": ", res.n)); else if (res.n === 0 && res.erros.length) setMsg({
    t: "err",
    v: nome + ": " + resumeErros(res.erros)
   }); else if (res.erros.length) setMsg({
@@ -14541,7 +14624,13 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
    v: v
   }));
   if (!res) return;
-  if (res.cancelado) setMsg(fimCancelado("", res.n)); else if (res.n === 0 && res.erros.length) setMsg({
+  if (res.semConexao) setMsg({
+   t: "err",
+   v: TXT_SEM_CONEXAO
+  }); else if (res.semResposta) setMsg({
+   t: "err",
+   v: TXT_SEM_RESPOSTA
+  }); else if (res.cancelado) setMsg(fimCancelado("", res.n)); else if (res.n === 0 && res.erros.length) setMsg({
    t: "err",
    v: resumeErros(res.erros)
   }); else if (res.erros.length) setMsg({
@@ -20834,7 +20923,7 @@ function AutoBkpBox({state: state, dispatch: dispatch}) {
  const res = st && st.res || [];
  const apagados = res.reduce((a, x) => a + (x.apagados || []).length, 0);
  const B = "flex-1 min-w-0 border rounded-xl px-2 py-2.5 text-xs font-semibold leading-tight text-center border-slate-200 text-slate-600 hover:bg-slate-50";
- const linhaSt = !(st && st.em) ? "Ainda não houve backup automático neste aparelho." : st.ok ? "Último: " + fmtQuando(st.em) + " · " + res.map(x => x.nome + " em " + x.pasta).join(" · ") + (apagados ? " · antigos apagados: " + apagados : "") : "⚠ Último aviso: " + fmtQuando(st.em) + " · " + (st.erro || res.filter(x => !x.ok).map(x => x.pasta + ": " + x.erro).join(" · "));
+ const linhaSt = !(st && st.em) ? "Ainda não houve backup automático neste aparelho." : st.ok ? "Último: " + fmtQuando(st.em) + " · " + res.map(x => x.nome + " em " + x.pasta).join(" · ") + (apagados ? " · antigos apagados: " + apagados : "") + (st.semRede ? " ·" + AVISO_NUVEM_OFFLINE : "") : "⚠ Último aviso: " + fmtQuando(st.em) + " · " + (st.erro || res.filter(x => !x.ok).map(x => x.pasta + ": " + x.erro).join(" · "));
  return html`<div className="border-t border-slate-100 pt-4 space-y-2">
     <p className="text-xs font-bold text-slate-500">🤖 Backup automático (app Android)</p>
     <p className="text-[11px] text-slate-400 leading-relaxed">
@@ -20933,7 +21022,7 @@ function NuvemBox({state: state, dispatch: dispatch, locH: locH, locNome: locNom
   }).then(() => {
    if (fim()) {
     setPasta(dir.name);
-    const base = (fixo ? "Substituído " : "Gravado ") + nome + " em " + dir.name + "." + sufixoData(tsNuv);
+    const base = (fixo ? "Substituído " : "Gravado ") + nome + " em " + dir.name + "." + sufixoData(tsNuv) + (semConexao() ? AVISO_NUVEM_OFFLINE : "");
     if (!tbLocal) setMsg({
      c: "ok",
      t: base
@@ -21021,12 +21110,16 @@ function NuvemBox({state: state, dispatch: dispatch, locH: locH, locNome: locNom
   </div>`;
 }
 
+const FIM_SYNC_MS = 8e3;
+
 function useSync(state, dispatch) {
  const [ativo, setAtivo] = useState(null);
  const [item, setItem] = useState("");
  const sigRef = useRef(null);
  const stRef = useRef(state);
  stRef.current = state;
+ const [fim, setFim] = useState(null);
+ const fimRef = useRef(null);
  const roda = async (classe, onMsg) => {
   if (sigRef.current) return null;
   const sig = criaSinal();
@@ -21050,6 +21143,12 @@ function useSync(state, dispatch) {
   sigRef.current = null;
   setAtivo(null);
   setItem("");
+  setFim(textoSyncCurto(res));
+  if (fimRef.current) clearTimeout(fimRef.current);
+  fimRef.current = setTimeout(() => {
+   fimRef.current = null;
+   setFim(null);
+  }, FIM_SYNC_MS);
   return res;
  };
  const cancela = () => {
@@ -21059,6 +21158,7 @@ function useSync(state, dispatch) {
  return {
   ativo: ativo,
   item: item,
+  fim: fim,
   roda: roda,
   cancela: cancela
  };
@@ -21182,7 +21282,7 @@ function Sidebar({page: page, setPage: setPage, lastSync: lastSync, sync: sync, 
   justifyContent: "center"
  }}>
                 <button onClick=${syncing ? sync.cancela : onSync}
-          title=${syncing ? "Cancelar atualização" : "Atualizar cotações · " + (lastSync ? fmtTs(lastSync) : "nunca atualizado")}
+          title=${syncing ? "Cancelar atualização" : sync.fim ? sync.fim.v : "Atualizar cotações · " + (lastSync ? fmtTs(lastSync) : "nunca atualizado")}
           aria-label=${syncing ? "Cancelar atualização" : "Atualizar cotações"}
           style=${{
   width: 32,
@@ -21190,7 +21290,7 @@ function Sidebar({page: page, setPage: setPage, lastSync: lastSync, sync: sync, 
   borderRadius: 9,
   border: "none",
   cursor: "pointer",
-  background: syncing ? "#e11d48" : "#2563eb",
+  background: syncing ? "#e11d48" : sync.fim && sync.fim.t === "err" ? "#d97706" : "#2563eb",
   color: "white",
   fontSize: 14,
   fontWeight: 900,
@@ -21302,7 +21402,17 @@ function Sidebar({page: page, setPage: setPage, lastSync: lastSync, sync: sync, 
   overflow: "hidden",
   textOverflow: "ellipsis"
  }}>
-            ${sync.item}</div>` : null}
+            ${sync.item}</div>` : !syncing && sync.fim ? html`<div title=${sync.fim.v}
+            style=${{
+  fontSize: 9,
+  lineHeight: "13px",
+  color: sync.fim.t === "err" ? "#fbbf24" : sync.fim.t === "ok" ? "#34d399" : "#94a3b8",
+  fontWeight: 700,
+  whiteSpace: "nowrap",
+  overflow: "hidden",
+  textOverflow: "ellipsis"
+ }}>
+            ${sync.fim.v}</div>` : null}
         </div>
       </div>`}
     </div>
