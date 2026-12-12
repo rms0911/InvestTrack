@@ -3267,7 +3267,34 @@ const bkpModo = st => ((st || {}).bkpCfg || {}).modo === "fixo" ? "fixo" : "novo
 
 const NUVEM_DB = "it_nuvem" + GAVETA_SUF, NUVEM_ST = "h", NUVEM_K = "pasta", LOCAL_K = "pastaLocal";
 
-const nuvemTemAPI = () => typeof window !== "undefined" && !!window.showDirectoryPicker;
+const nativoPasta = () => {
+ try {
+  const c = typeof window !== "undefined" && window.Capacitor;
+  return c && c.isNativePlatform && c.isNativePlatform() && c.Plugins && c.Plugins.Pasta || null;
+ } catch (e) {
+  return null;
+ }
+};
+
+const ehNativo = () => !!nativoPasta();
+
+const nativoH = (chave, nome) => ({
+ __nativo: true,
+ kind: "directory",
+ chave: chave,
+ name: nome || "pasta"
+});
+
+const nativoAbort = e => {
+ if (e && e.code === "CANCELADO") {
+  const a = new Error("Cancelado.");
+  a.name = "AbortError";
+  throw a;
+ }
+ throw e;
+};
+
+const nuvemTemAPI = () => typeof window !== "undefined" && (!!window.showDirectoryPicker || ehNativo());
 
 const nuvemTemAbrir = () => typeof window !== "undefined" && !!window.showOpenFilePicker;
 
@@ -3293,6 +3320,10 @@ function nuvemGuarda(h, k) {
 }
 
 function nuvemLe(k) {
+ const P = nativoPasta();
+ if (P) return P.status({
+  chave: k || NUVEM_K
+ }).then(r => r && r.ok ? nativoH(k || NUVEM_K, r.nome) : null);
  return nuvemAbre().then(d => new Promise((ok, err) => {
   const r = d.transaction(NUVEM_ST, "readonly").objectStore(NUVEM_ST).get(k || NUVEM_K);
   r.onsuccess = () => ok(r.result || null);
@@ -3301,6 +3332,10 @@ function nuvemLe(k) {
 }
 
 function nuvemEsquece(k) {
+ const P = nativoPasta();
+ if (P) return P.esquecer({
+  chave: k || NUVEM_K
+ }).then(() => true);
  return nuvemAbre().then(d => new Promise((ok, err) => {
   const t = d.transaction(NUVEM_ST, "readwrite");
   t.objectStore(NUVEM_ST).delete(k || NUVEM_K);
@@ -3310,6 +3345,10 @@ function nuvemEsquece(k) {
 }
 
 function nuvemEscolhe(k, id) {
+ const P = nativoPasta();
+ if (P) return P.escolher({
+  chave: k || NUVEM_K
+ }).then(r => nativoH(k || NUVEM_K, r && r.nome), nativoAbort);
  return window.showDirectoryPicker({
   mode: "readwrite",
   id: id
@@ -3323,6 +3362,7 @@ function nuvemFala(e) {
  if (n === "NotFoundError") return "A pasta não foi encontrada — pode ter sido renomeada ou removida. Escolha a pasta de novo.";
  if (n === "SecurityError") return "O navegador bloqueou o acesso à pasta a partir deste endereço.";
  if (n === "NoModificationAllowedError") return "A pasta está aberta por outro programa. Feche e tente de novo.";
+ if (e && typeof e.code === "string" && /^[A-Z_]+$/.test(e.code)) return m;
  return n ? n + ": " + m : m;
 }
 
@@ -3331,6 +3371,15 @@ const LIMITE_MS = 3e4;
 function nuvemGravaEm(dir, nome, texto, passo, pre) {
  pre = pre || "";
  const p = passo || ((r, f) => Promise.resolve().then(f));
+ if (dir && dir.__nativo) {
+  const P = nativoPasta();
+  if (!P) return Promise.reject(new Error("A pasta é do app Android; aqui ela não está disponível."));
+  return p(pre + "gravando", () => P.gravar({
+   chave: dir.chave,
+   nome: nome,
+   texto: texto
+  })).then(r => r && r.lastModified || null);
+ }
  let arq = null;
  return p(pre + "conferindo a permissão", () => dir.queryPermission ? dir.queryPermission({
   mode: "readwrite"
@@ -3356,6 +3405,180 @@ function leDataDoArquivo(arq) {
  } catch (e) {
   return Promise.resolve(null);
  }
+}
+
+const ARQ_K = "arquivos";
+
+function nativoSalvaArquivo(nome, dados) {
+ const P = nativoPasta();
+ if (!P) return Promise.reject(new Error("Disponível só no app Android."));
+ return P.status({
+  chave: ARQ_K
+ }).then(s => s && s.ok ? null : P.escolher({
+  chave: ARQ_K
+ }).catch(nativoAbort)).then(() => P.gravar({
+  chave: ARQ_K,
+  nome: nome,
+  ...dados
+ }));
+}
+
+function salvaPdf(doc, nome) {
+ if (!ehNativo()) {
+  doc.save(nome);
+  return Promise.resolve(null);
+ }
+ const u = doc.output("datauristring");
+ return nativoSalvaArquivo(nome, {
+  base64: u.slice(u.indexOf(",") + 1)
+ });
+}
+
+const AUTO_MANTER = 3;
+
+const AUTO_LS = "it_autobkp" + GAVETA_SUF;
+
+const bkpAuto = st => ((st || {}).bkpCfg || {}).auto !== false;
+
+function hashTexto(s) {
+ let h = 2166136261;
+ for (let i = 0; i < s.length; i++) {
+  h ^= s.charCodeAt(i);
+  h = Math.imul(h, 16777619);
+ }
+ return (h >>> 0).toString(16) + ":" + s.length;
+}
+
+function autoLe() {
+ try {
+  return JSON.parse(localStorage.getItem(AUTO_LS) || "null") || {};
+ } catch (e) {
+  return {};
+ }
+}
+
+function autoGuarda(o) {
+ try {
+  localStorage.setItem(AUTO_LS, JSON.stringify(o));
+ } catch (e) {}
+}
+
+let autoEmCurso = null, autoPendente = null;
+
+function autoBackupNativo(st, forcar) {
+ const P = nativoPasta();
+ if (!P) return Promise.resolve({
+  pulou: "web"
+ });
+ if (!bkpAuto(st) && !forcar) return Promise.resolve({
+  pulou: "desligado"
+ });
+ if (!((st || {}).assets || []).length) return Promise.resolve({
+  pulou: "vazio"
+ });
+ if (autoEmCurso) {
+  autoPendente = st;
+  return autoEmCurso;
+ }
+ const texto = backupTexto(st), h = hashTexto(texto), ant = autoLe();
+ if (!forcar && ant.ok && ant.h === h) return Promise.resolve({
+  pulou: "igual"
+ });
+ const cfg = st && st.bkpCfg || {}, data = hojeISO();
+ autoEmCurso = Promise.all([ P.status({
+  chave: NUVEM_K
+ }), P.status({
+  chave: LOCAL_K
+ }) ]).then(([nv, lc]) => {
+  const alvos = [];
+  if (nv && nv.ok) alvos.push({
+   chave: NUVEM_K,
+   pasta: nv.nome
+  });
+  if (lc && lc.ok && (cfg.tbLocal || !(nv && nv.ok))) alvos.push({
+   chave: LOCAL_K,
+   pasta: lc.nome
+  });
+  if (!alvos.length) {
+   const o = {
+    ...ant,
+    ok: false,
+    em: Date.now(),
+    res: [],
+    erro: "Nenhuma pasta escolhida — escolha a pasta da nuvem (ou a local) no card de Backup."
+   };
+   autoGuarda(o);
+   return o;
+  }
+  return alvos.reduce((pr, a) => pr.then(res => P.gravarAuto({
+   chave: a.chave,
+   prefixo: BKP_PREFIXO,
+   data: data,
+   texto: texto,
+   manter: AUTO_MANTER
+  }).then(r => res.concat([ {
+   pasta: a.pasta,
+   ok: true,
+   nome: r && r.nome,
+   apagados: r && r.apagados || []
+  } ]), e => res.concat([ {
+   pasta: a.pasta,
+   ok: false,
+   erro: nuvemFala(e)
+  } ]))), Promise.resolve([])).then(res => {
+   const ok = res.every(x => x.ok);
+   const o = {
+    h: ok ? h : ant.h || "",
+    ok: ok,
+    em: Date.now(),
+    res: res
+   };
+   autoGuarda(o);
+   return o;
+  });
+ }).catch(e => {
+  const o = {
+   ...ant,
+   ok: false,
+   em: Date.now(),
+   res: [],
+   erro: nuvemFala(e)
+  };
+  autoGuarda(o);
+  return o;
+ }).then(o => {
+  autoEmCurso = null;
+  const pend = autoPendente;
+  autoPendente = null;
+  return pend ? autoBackupNativo(pend).then(() => o) : o;
+ });
+ return autoEmCurso;
+}
+
+function useAutoBackupNativo(state, ready) {
+ const ref = useRef(state);
+ ref.current = ready ? state : null;
+ useEffect(() => {
+  const P = nativoPasta();
+  if (!P || typeof document === "undefined") return;
+  const dispara = () => {
+   if (ref.current) autoBackupNativo(ref.current).catch(() => {});
+  };
+  const vis = () => {
+   if (document.visibilityState === "hidden") dispara();
+  };
+  document.addEventListener("visibilitychange", vis);
+  let h = null;
+  try {
+   h = P.addListener("pausa", dispara);
+  } catch (e) {}
+  return () => {
+   document.removeEventListener("visibilitychange", vis);
+   try {
+    Promise.resolve(h).then(x => x && x.remove && x.remove());
+   } catch (e) {}
+  };
+ }, []);
 }
 
 function sufixoData(ts) {
@@ -3411,7 +3634,8 @@ const BCB_CFG_PADRAO = {
 
 const BKP_CFG_PADRAO = {
  tbLocal: false,
- modo: "novo"
+ modo: "novo",
+ auto: true
 };
 
 function bcbDe(state, qual) {
@@ -5073,7 +5297,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v70.89";
+const APP_VER = "v70.90";
 
 const APP_BUILD = temDados => TEM_SEED_EMBUTIDO() ? "com SEED" : temDados ? "" : "sem dados";
 
@@ -17350,13 +17574,14 @@ function ReportsPage({state: state}) {
    const jsPDF = await carregaJsPDF();
    const pausa = ms => new Promise(r => setTimeout(r, ms));
    const feitos = [];
-   let faltando = 0;
+   let faltando = 0, ondePdf = "";
    if (irClsEf !== "TODOS" && irTkEf !== "TODOS") {
     const fs = irClsEf === "RENDA_FIXA" ? fichasDaClasse(irClsEf, irTkEf) : fichasDaClasse(irClsEf).filter(x => x.meta.ticker === irTkEf);
     if (!fs.length) throw new Error("Ativo sem lançamento no ano escolhido.");
     faltando += semCodigo(fs);
     setIrMsg("Gerando " + irTkEf + "...");
-    pdfDocIRPF(jsPDF, fs, irAno, irTkEf, consDaClasse(irClsEf, false, irTkEf), extDaClasse(irClsEf, false, irTkEf)).save("IRPF_" + irAno + "_" + pdfSlug(irTkEf) + ".pdf");
+    const sv = await salvaPdf(pdfDocIRPF(jsPDF, fs, irAno, irTkEf, consDaClasse(irClsEf, false, irTkEf), extDaClasse(irClsEf, false, irTkEf)), "IRPF_" + irAno + "_" + pdfSlug(irTkEf) + ".pdf");
+    if (sv && sv.pasta) ondePdf = sv.pasta;
     feitos.push(irTkEf);
    } else {
     const alvo = irClsEf === "TODOS" ? irClasses : [ irClsEf ];
@@ -17366,12 +17591,13 @@ function ReportsPage({state: state}) {
      if (!fs.length) continue;
      faltando += semCodigo(fs);
      setIrMsg("Gerando " + lbl + " (" + (i + 1) + " de " + alvo.length + ")...");
-     pdfDocIRPF(jsPDF, fs, irAno, lbl, consDaClasse(cls, true), extDaClasse(cls, true)).save("IRPF_" + irAno + "_" + pdfSlug((AT[cls] || {}).short || cls) + ".pdf");
+     const sv = await salvaPdf(pdfDocIRPF(jsPDF, fs, irAno, lbl, consDaClasse(cls, true), extDaClasse(cls, true)), "IRPF_" + irAno + "_" + pdfSlug((AT[cls] || {}).short || cls) + ".pdf");
+     if (sv && sv.pasta) ondePdf = sv.pasta;
      feitos.push(lbl);
      if (i < alvo.length - 1) await pausa(600);
     }
    }
-   if (!feitos.length) setIrMsg("Nada a gerar: nenhum ativo com posição em " + irAno + "."); else setIrMsg("✓ " + feitos.length + " arquivo(s) gerado(s): " + feitos.join(", ") + "." + (faltando ? " ⚠ " + faltando + " ativo(s) sem Grupo/Código na vigência de 31/12/" + irAno + " — preencha em " + CAMINHO_COD_IRPF + "." : ""));
+   if (!feitos.length) setIrMsg("Nada a gerar: nenhum ativo com posição em " + irAno + "."); else setIrMsg("✓ " + feitos.length + " arquivo(s) gerado(s): " + feitos.join(", ") + "." + (ondePdf ? " Salvos na pasta " + ondePdf + "." : "") + (faltando ? " ⚠ " + faltando + " ativo(s) sem Grupo/Código na vigência de 31/12/" + irAno + " — preencha em " + CAMINHO_COD_IRPF + "." : ""));
   } catch (e) {
    setIrMsg("❌ " + (e && e.message ? e.message : "Falha ao gerar o relatório."));
   }
@@ -17414,18 +17640,19 @@ function ReportsPage({state: state}) {
    (state.assets || []).forEach(a => {
     porTk[a.ticker] = a;
    });
-   let feitos = 0, vazios = [];
+   let feitos = 0, vazios = [], ondePdf = "";
    for (let i = 0; i < extAlvos.length; i++) {
     const tk = extAlvos[i], a = porTk[tk];
     if (!a) continue;
     setExtMsg("Gerando " + tk + " (" + (i + 1) + " de " + extAlvos.length + ")...");
     const ext = montaExtrato(state, a, extDe, extAte);
     if (!ext.ops.length && !ext.provs.length && !ext.subs.length && !ext.subRend.length) vazios.push(tk);
-    pdfDocExtrato(jsPDF, ext).save("EXTRATO_" + pdfSlug(tk) + "_" + extDe + "_" + extAte + ".pdf");
+    const sv = await salvaPdf(pdfDocExtrato(jsPDF, ext), "EXTRATO_" + pdfSlug(tk) + "_" + extDe + "_" + extAte + ".pdf");
+    if (sv && sv.pasta) ondePdf = sv.pasta;
     feitos++;
     if (i < extAlvos.length - 1) await pausa(600);
    }
-   setExtMsg("✓ " + feitos + " arquivo(s) gerado(s)." + (vazios.length ? " ⚠ " + vazios.length + " sem movimento no período (saíram só com a posição): " + vazios.slice(0, 8).join(", ") + (vazios.length > 8 ? "..." : "") + "." : ""));
+   setExtMsg("✓ " + feitos + " arquivo(s) gerado(s)." + (ondePdf ? " Salvos na pasta " + ondePdf + "." : "") + (vazios.length ? " ⚠ " + vazios.length + " sem movimento no período (saíram só com a posição): " + vazios.slice(0, 8).join(", ") + (vazios.length > 8 ? "..." : "") + "." : ""));
   } catch (e) {
    setExtMsg("❌ " + (e && e.message ? e.message : "Falha ao gerar o extrato."));
   }
@@ -20376,6 +20603,30 @@ function BackupBox({state: state, dispatch: dispatch, aberto: aberto, onToggle: 
  const exporta = () => {
   if (ocupado) return;
   const nome = backupNome(modo), texto = backupTexto(state);
+  if (!locH && ehNativo()) {
+   setMsg(null);
+   nuvemLe(ARQ_K).then(h => h || nuvemEscolhe(ARQ_K, "itarq")).then(h => {
+    const r = criaRelogio(setOcupado, setEtapa, setMsg);
+    return nuvemGravaEm(h, nome, texto, r.passo, "").then(ts => {
+     if (r.fim()) setMsg({
+      c: "ok",
+      t: "Exportado " + nome + " na pasta " + h.name + "." + sufixoData(ts)
+     });
+    }, e => {
+     if (r.fim()) setMsg({
+      c: "err",
+      t: nuvemFala(e)
+     });
+    });
+   }).catch(e => {
+    if (e && e.name === "AbortError") return;
+    setMsg({
+     c: "err",
+     t: nuvemFala(e)
+    });
+   });
+   return;
+  }
   if (!locH) {
    const blob = new Blob([ texto ], {
     type: "application/json"
@@ -20511,8 +20762,111 @@ function BackupBox({state: state, dispatch: dispatch, aberto: aberto, onToggle: 
     ${msg ? html`<p className=${"text-[11px] leading-relaxed " + (msg.c === "ok" ? "text-emerald-600" : "text-rose-500")}>
       ${msg.t}</p>` : null}
     <${NuvemBox} state=${state} dispatch=${dispatch} locH=${locH} locNome=${locNome} modo=${modo}/>
+    ${ehNativo() ? html`<${AutoBkpBox} state=${state} dispatch=${dispatch}/>` : null}
     </div>
   </${Card}>`;
+}
+
+function fmtQuando(ts) {
+ if (!ts) return "";
+ const d = new Date(ts), z = n => String(n).padStart(2, "0");
+ return z(d.getDate()) + "/" + z(d.getMonth() + 1) + "/" + d.getFullYear() + " " + z(d.getHours()) + ":" + z(d.getMinutes());
+}
+
+function AutoBkpBox({state: state, dispatch: dispatch}) {
+ const auto = bkpAuto(state), tbLocal = !!(state.bkpCfg || {}).tbLocal;
+ const [st, setSt] = useState(() => autoLe());
+ const [arq, setArq] = useState("");
+ const [msg, setMsg] = useState(null);
+ const [ocupado, setOcupado] = useState(false);
+ useEffect(() => {
+  if (typeof document === "undefined") return;
+  const rele = () => {
+   if (document.visibilityState === "visible") setSt(autoLe());
+  };
+  document.addEventListener("visibilitychange", rele);
+  return () => document.removeEventListener("visibilitychange", rele);
+ }, []);
+ useEffect(() => {
+  let vivo = true;
+  nuvemLe(ARQ_K).then(h => {
+   if (vivo) setArq(h ? h.name : "");
+  }).catch(() => {});
+  return () => {
+   vivo = false;
+  };
+ }, []);
+ const agora = () => {
+  if (ocupado) return;
+  setOcupado(true);
+  setMsg(null);
+  autoBackupNativo(state, true).then(o => {
+   setSt(autoLe());
+   setOcupado(false);
+   if (o && o.pulou === "vazio") setMsg({
+    c: "err",
+    t: "O app está sem dados — nada a gravar."
+   });
+  }).catch(e => {
+   setOcupado(false);
+   setMsg({
+    c: "err",
+    t: nuvemFala(e)
+   });
+  });
+ };
+ const escolheArq = () => {
+  setMsg(null);
+  nuvemEscolhe(ARQ_K, "itarq").then(h => {
+   setArq(h.name);
+   setMsg({
+    c: "ok",
+    t: "PDFs e exportações passam a ir para " + h.name + "."
+   });
+  }).catch(e => {
+   if (e && e.name === "AbortError") return;
+   setMsg({
+    c: "err",
+    t: nuvemFala(e)
+   });
+  });
+ };
+ const res = st && st.res || [];
+ const apagados = res.reduce((a, x) => a + (x.apagados || []).length, 0);
+ const B = "flex-1 min-w-0 border rounded-xl px-2 py-2.5 text-xs font-semibold leading-tight text-center border-slate-200 text-slate-600 hover:bg-slate-50";
+ const linhaSt = !(st && st.em) ? "Ainda não houve backup automático neste aparelho." : st.ok ? "Último: " + fmtQuando(st.em) + " · " + res.map(x => x.nome + " em " + x.pasta).join(" · ") + (apagados ? " · antigos apagados: " + apagados : "") : "⚠ Último aviso: " + fmtQuando(st.em) + " · " + (st.erro || res.filter(x => !x.ok).map(x => x.pasta + ": " + x.erro).join(" · "));
+ return html`<div className="border-t border-slate-100 pt-4 space-y-2">
+    <p className="text-xs font-bold text-slate-500">🤖 Backup automático (app Android)</p>
+    <p className="text-[11px] text-slate-400 leading-relaxed">
+      Ao sair do app (trocar de app ou bloquear a tela), se algo mudou, grava <b>${BKP_PREFIXO}_auto_AAAA-MM-DD.json</b> na
+      pasta da nuvem${tbLocal ? " e na pasta local" : ""} — um arquivo por dia, substituído durante o dia. Ficam só
+      os <b>${AUTO_MANTER} mais recentes</b>: os automáticos mais antigos são apagados sozinhos. O <b>${backupNome("fixo")}</b> e
+      os demais arquivos da pasta <b>nunca</b> são tocados.</p>
+    <${Chave} on=${auto} rot="Backup automático ao sair do app ?"
+      onChange=${v => dispatch({
+  type: "SET_BKPCFG",
+  p: {
+   auto: v
+  }
+ })}
+      sub=${auto ? "Ligado." : "Desligado. Só os botões de backup gravam."}/>
+    <p className=${"text-[11px] leading-relaxed " + (st && st.em ? st.ok ? "text-emerald-600" : "text-rose-500" : "text-slate-400")}>${linhaSt}</p>
+    <div className="flex gap-2 items-stretch">
+      <button onClick=${agora} disabled=${ocupado} className=${B}>${ocupado ? "Gravando…" : "🤖 Gravar agora"}</button>
+    </div>
+    <p className="text-xs font-bold text-slate-500 pt-2">📄 Pasta dos PDFs e exportações</p>
+    <p className="text-[11px] text-slate-400 leading-relaxed">
+      No app não existe "baixar": os PDFs (Relatórios, Extrato) e o <b>Exportar Backup</b> sem pasta
+      local são gravados nesta pasta, escolhida uma vez só.</p>
+    <div className="flex items-center gap-2 text-xs">
+      <span className="text-slate-400">Pasta:</span>
+      <span className=${"font-bold " + (arq ? "text-slate-700" : "text-slate-300")}>${arq || "nenhuma escolhida"}</span>
+    </div>
+    <div className="flex gap-2 items-stretch">
+      <button onClick=${escolheArq} className=${B}>📄 ${arq ? "Trocar pasta" : "Escolher pasta"}</button>
+    </div>
+    ${msg ? html`<p className=${"text-[11px] leading-relaxed " + (msg.c === "ok" ? "text-emerald-600" : "text-rose-500")}>${msg.t}</p>` : null}
+  </div>`;
 }
 
 function NuvemBox({state: state, dispatch: dispatch, locH: locH, locNome: locNome, modo: modo}) {
@@ -20636,7 +20990,7 @@ function NuvemBox({state: state, dispatch: dispatch, locH: locH, locNome: locNom
                <b> substitui o arquivo anterior</b>, aqui e na cópia local. O Drive guarda o
                histórico de versões do arquivo, mas voltar a uma delas é pela tela do Drive,
                não por aqui.<//>` : html`<${Fragment}>Cada backup é um arquivo novo: <b>nada é apagado</b>.</${Fragment}>`}
-          Na primeira vez de cada sessão o navegador pede para confirmar a gravação.
+          ${ehNativo() ? "No app a permissão da pasta fica guardada: não há confirmação a cada sessão." : "Na primeira vez de cada sessão o navegador pede para confirmar a gravação."}
           Para <b>restaurar</b>, o botão de importar abre o mesmo seletor — e aceita arquivo de
           qualquer pasta, não só da escolhida.</p>
         <div className="flex items-center gap-2 text-xs">
@@ -21134,6 +21488,7 @@ function App() {
  const [state, dispatch, ready] = usePersisted();
  const [page, setPage] = useState("dashboard");
  const sync = useSync(state, dispatch);
+ useAutoBackupNativo(state, ready);
  useMemo(() => {
   if (!ready) return;
   aplicaBaseHist(state.baseHist);
