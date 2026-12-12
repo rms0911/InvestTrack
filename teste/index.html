@@ -3551,6 +3551,7 @@ function autoBackupNativo(st, forcar) {
   autoEmCurso = null;
   const pend = autoPendente;
   autoPendente = null;
+  if (o && o.ok === false && !forcar) notifBkpFalha(st, o).catch(() => {});
   return pend ? autoBackupNativo(pend).then(() => o) : o;
  });
  return autoEmCurso;
@@ -3572,6 +3573,388 @@ function useAutoBackupNativo(state, ready) {
   let h = null;
   try {
    h = P.addListener("pausa", dispara);
+  } catch (e) {}
+  return () => {
+   document.removeEventListener("visibilitychange", vis);
+   try {
+    Promise.resolve(h).then(x => x && x.remove && x.remove());
+   } catch (e) {}
+  };
+ }, []);
+}
+
+const NOTIF_CFG_PADRAO = {
+ hora: "09:00",
+ prov: true,
+ darf: true,
+ pend: true,
+ ano: true,
+ bkp: true,
+ irpfFeito: 0
+};
+
+const notifCfg = st => ({
+ ...NOTIF_CFG_PADRAO,
+ ...(st || {}).notifCfg || {}
+});
+
+const NOTIF_TIPOS = [ [ "prov", "💰 Proventos a receber", "No dia do pagamento de cada provento lançado com data futura." ], [ "darf", "🧾 DARF a pagar", "3 dias antes e no dia do vencimento (último dia útil do mês seguinte ao da venda)." ], [ "pend", "⏰ Proventos a completar", "No dia em que falta a quantidade ou o valor (o mesmo ⏰ da Carteira). A falta da data de pagamento fica só no ⏰ da tela." ], [ "ano", "📅 Lembretes do ano", "5/jan: passar o Em Trânsito para Recebido ET. De 01/03 a 30/04, a cada 15 dias: a declaração do IRPF, até você tocar em Já declarei." ], [ "bkp", "💾 Backup automático com falha", "Na hora em que a gravação ao sair do app der erro." ] ];
+
+const NOTIF_MAX = 60, NOTIF_DIAS = 400, NOTIF_CANAL = "avisos", NOTIF_DARF_ANTES = 3;
+
+const NOTIF_IRPF_DATAS = [ "03-01", "03-16", "03-31", "04-15", "04-30" ];
+
+const NOTIF_FECHA_DIA = "01-05";
+
+const NOTIF_BLOQ = "O Android está bloqueando as notificações do InvestTrack. Libere em Configurações do Android › Apps › InvestTrack › Notificações.";
+
+const NOTIF_SEM_APK = "Os avisos precisam do app novo (versão 1.1 ou mais recente): baixe o InvestTrack.apk na página de Releases e instale por cima — os dados ficam.";
+
+const nativoNotif = () => {
+ try {
+  const c = typeof window !== "undefined" && window.Capacitor;
+  return c && c.isNativePlatform && c.isNativePlatform() && c.Plugins && c.Plugins.LocalNotifications || null;
+ } catch (e) {
+  return null;
+ }
+};
+
+const notifHora = cfg => {
+ const m = /^(\d{2}):(\d{2})$/.exec(String((cfg || {}).hora || ""));
+ const h = m ? +m[1] : 9, mi = m ? +m[2] : 0;
+ return h < 24 && mi < 60 ? [ h, mi ] : [ 9, 0 ];
+};
+
+const notifHoraTxt = cfg => notifHora(cfg).map(n => String(n).padStart(2, "0")).join(":");
+
+function notifQuando(dataISO, cfg) {
+ const [h, mi] = notifHora(cfg), p = dataISO.split("-").map(Number);
+ return new Date(p[0], p[1] - 1, p[2], h, mi, 0, 0);
+}
+
+const fDiaBR = iso => iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4);
+
+function ultimoDiaUtilMes(ano, mes) {
+ let iso = new Date(Date.UTC(ano, mes, 0, 12)).toISOString().slice(0, 10), g = 0;
+ while (!ehDiaUtil(iso) && g++ < 15) iso = rfAddDias(iso, -1);
+ return iso;
+}
+
+function notifAgenda(st, hoje, agoraMs) {
+ st = st || {};
+ const cfg = notifCfg(st), out = [], lim = rfAddDias(hoje, NOTIF_DIAS);
+ const add = (tipo, data, titulo, corpo, extra) => {
+  if (!data || data < hoje || data > lim) return;
+  const at = notifQuando(data, cfg).getTime();
+  if (!(at > agoraMs)) return;
+  out.push({
+   tipo: tipo,
+   data: data,
+   at: at,
+   titulo: titulo,
+   corpo: corpo,
+   extra: extra || {
+    tipo: tipo
+   }
+  });
+ };
+ const ativos = {};
+ (st.assets || []).forEach(a => {
+  if (a) ativos[a.ticker] = a;
+ });
+ const provs = st.provents || {};
+ if (cfg.prov || cfg.pend) {
+  const rec = {}, pend = {};
+  Object.keys(provs).forEach(tk => {
+   const a = ativos[tk], tb = tipoBaseAtivo(a);
+   (provs[tk] || []).forEach(p => {
+    if (!p) return;
+    const rot = tk + " · " + (TIPO_PV_LBL[p.tipo] || p.tipo || "Provento");
+    if (cfg.prov && p.dataPgto && p.dataPgto >= hoje) (rec[p.dataPgto] = rec[p.dataPgto] || []).push(rot + " " + (+p.total > 0 ? fBRL(+p.total) : "(valor a confirmar)"));
+    const ref = refPendencia(p);
+    if (cfg.pend && a && ref && ref >= hoje) {
+     const f = pendenciasProv(p, tb, ref).filter(x => x !== PEND_PGTO);
+     if (f.length) (pend[ref] = pend[ref] || []).push(rot + ": falta " + f.map(x => PEND_ROTULO[x]).join(" e "));
+    }
+   });
+  });
+  Object.keys(rec).forEach(d => {
+   const L = rec[d];
+   add("prov", d, "💰 " + (L.length > 1 ? L.length + " proventos a receber hoje" : "Provento a receber hoje"), L.join(" · "));
+  });
+  Object.keys(pend).forEach(d => {
+   const L = pend[d];
+   add("pend", d, "⏰ " + (L.length > 1 ? L.length + " proventos a completar" : "Provento a completar"), L.join(" · ") + ". Complete na aba Proventos do ativo.");
+  });
+ }
+ if (cfg.darf) {
+  const y = +hoje.slice(0, 4);
+  let todas = [];
+  try {
+   todas = vendasIRPF(st, null);
+  } catch (e) {
+   todas = [];
+  }
+  const porMes = {};
+  CLASSES_IR.forEach(k => {
+   if (k === "RENDA_FIXA") return;
+   let s = {};
+   try {
+    s = serieIR(st, k, todas) || {};
+   } catch (e) {
+    s = {};
+   }
+   [ y - 1, y ].forEach(ano => {
+    const a = s[ano];
+    if (!a) return;
+    if (CLASSES_APLIC_EXT[k] && regimeDivExtEm(ano + "-12-31") === "LEI_14754") return;
+    (a.linhas || []).forEach(l => {
+     if (!(+l.darf > .004)) return;
+     const km = ano + "-" + String(l.mes + 1).padStart(2, "0");
+     porMes[km] = (porMes[km] || 0) + +l.darf;
+    });
+   });
+  });
+  Object.keys(porMes).forEach(km => {
+   const ano = +km.slice(0, 4), m = +km.slice(5, 7);
+   const venc = ultimoDiaUtilMes(m === 12 ? ano + 1 : ano, m === 12 ? 1 : m + 1);
+   const ref = MESES[m - 1] + "/" + ano, v = fBRL(porMes[km]);
+   add("darf", rfAddDias(venc, -NOTIF_DARF_ANTES), "🧾 DARF vence em " + NOTIF_DARF_ANTES + " dias", "Vendas de " + ref + ": " + v + " a pagar até " + fDiaBR(venc) + " (Imposto IRPF › Vendas IRPF).");
+   add("darf", venc, "🧾 DARF vence hoje", "Vendas de " + ref + ": " + v + ". Hoje é o último dia para pagar sem multa.");
+  });
+ }
+ if (cfg.ano) {
+  const y = +hoje.slice(0, 4);
+  [ y, y + 1 ].forEach(Y => {
+   let n = 0;
+   Object.keys(provs).forEach(tk => (provs[tk] || []).forEach(p => {
+    if (p && p.cond === COND_TR && p.dataPgto && p.dataPgto < Y + 1 + "-01-01") n++;
+   }));
+   if (n) add("ano", Y + "-" + NOTIF_FECHA_DIA, "📅 Fechamento do ano", n + " provento(s) ainda Em Trânsito. Depois de recebidos, passe para " + COND_ET + " na aba Proventos de cada ativo.");
+   if (+cfg.irpfFeito >= Y) return;
+   NOTIF_IRPF_DATAS.forEach((md, i) => add("irpf", Y + "-" + md, "🧾 Declaração do IRPF " + Y, (i === 0 ? "Gere os relatórios em Relatórios › Relatórios IRPF (ano-base " + (Y - 1) + "). " : "") + "Já fez a declaração? Toque em Já declarei e os lembretes deste ano param.", {
+    tipo: "irpf",
+    irpf: Y
+   }));
+  });
+ }
+ out.sort((a, b) => a.at - b.at || a.tipo.localeCompare(b.tipo));
+ return out.slice(0, NOTIF_MAX);
+}
+
+const notifTitulo = t => (GAVETA_SUF ? "TESTE · " : "") + t;
+
+const notifCor = () => GAVETA_SUF ? "#d97706" : "#2563eb";
+
+function notifPayload(x, id) {
+ const n = {
+  id: id,
+  title: notifTitulo(x.titulo),
+  body: x.corpo,
+  largeBody: x.corpo,
+  channelId: NOTIF_CANAL,
+  iconColor: notifCor(),
+  isExactNotification: false,
+  extra: x.extra || {
+   tipo: x.tipo
+  },
+  schedule: {
+   at: new Date(x.at).toISOString(),
+   allowWhileIdle: true
+  }
+ };
+ if (x.extra && x.extra.irpf) n.actionTypeId = "IRPF";
+ return n;
+}
+
+let notifPronto = null, notifPediu = false;
+
+function notifPrepara(N) {
+ if (notifPronto) return notifPronto;
+ notifPronto = Promise.resolve().then(() => N.createChannel({
+  id: NOTIF_CANAL,
+  name: "Avisos do InvestTrack",
+  description: "Proventos, DARF, pendências, lembretes do ano e backup.",
+  importance: 3
+ }).catch(() => {})).then(() => N.registerActionTypes({
+  types: [ {
+   id: "IRPF",
+   actions: [ {
+    id: "feito",
+    title: "Já declarei",
+    foreground: true
+   }, {
+    id: "depois",
+    title: "Lembrar depois",
+    foreground: true
+   } ]
+  } ]
+ }).catch(() => {})).catch(() => {});
+ return notifPronto;
+}
+
+function notifPermissao(N, pedir) {
+ return Promise.resolve().then(() => N.checkPermissions()).then(r => {
+  const d = r && r.display || "denied";
+  if (d === "granted") return "granted";
+  if (pedir && !notifPediu && d !== "denied") {
+   notifPediu = true;
+   return N.requestPermissions().then(x => x && x.display || "denied");
+  }
+  return d;
+ }).catch(() => "denied");
+}
+
+let notifUlt = "", notifEmCurso = null, notifPend = null;
+
+function notifSincroniza(st, forcar) {
+ const N = nativoNotif();
+ if (!N) return Promise.resolve({
+  pulou: "web"
+ });
+ if (notifEmCurso) {
+  notifPend = st;
+  return notifEmCurso;
+ }
+ const ag = notifAgenda(st, hojeISO(), Date.now());
+ const cfg = notifCfg(st), algum = NOTIF_TIPOS.some(([k]) => !!cfg[k]);
+ const sig = hashTexto(JSON.stringify(ag) + "|" + algum);
+ if (!forcar && sig === notifUlt) return Promise.resolve({
+  pulou: "igual",
+  n: ag.length
+ });
+ notifEmCurso = notifPrepara(N).then(() => algum ? notifPermissao(N, true) : "granted").then(perm => Promise.resolve(N.getPending()).then(r => {
+  const ids = (r && r.notifications || []).map(n => ({
+   id: n.id
+  }));
+  return ids.length ? N.cancel({
+   notifications: ids
+  }) : null;
+ }).then(() => {
+  if (perm !== "granted") return {
+   ok: false,
+   n: 0,
+   perm: perm
+  };
+  if (!ag.length) return {
+   ok: true,
+   n: 0,
+   perm: perm
+  };
+  return Promise.resolve(N.schedule({
+   notifications: ag.map((x, i) => notifPayload(x, 1e3 + i))
+  })).then(() => ({
+   ok: true,
+   n: ag.length,
+   perm: perm
+  }));
+ })).then(o => {
+  notifUlt = o.ok ? sig : "";
+  return o;
+ }).catch(e => {
+  notifUlt = "";
+  return {
+   ok: false,
+   erro: String(e && e.message || e)
+  };
+ }).then(o => {
+  notifEmCurso = null;
+  const p = notifPend;
+  notifPend = null;
+  return p ? notifSincroniza(p).then(() => o) : o;
+ });
+ return notifEmCurso;
+}
+
+function notifBkpFalha(st, o) {
+ const N = nativoNotif(), cfg = notifCfg(st);
+ if (!N || !cfg.bkp || !o || o.ok !== false) return Promise.resolve(false);
+ const motivo = o.erro || (o.res || []).filter(x => !x.ok).map(x => x.pasta + ": " + x.erro).join(" · ") || "motivo desconhecido";
+ return notifPrepara(N).then(() => notifPermissao(N, false)).then(p => p !== "granted" ? false : Promise.resolve(N.schedule({
+  notifications: [ {
+   id: 1,
+   title: notifTitulo("💾 Backup automático falhou"),
+   body: motivo,
+   largeBody: motivo + " Veja em Configurações › Backup.",
+   channelId: NOTIF_CANAL,
+   iconColor: notifCor(),
+   isExactNotification: false,
+   extra: {
+    tipo: "bkp"
+   }
+  } ]
+ })).then(() => true)).catch(() => false);
+}
+
+function notifTesta(st) {
+ const N = nativoNotif();
+ if (!N) return Promise.reject(new Error(NOTIF_SEM_APK));
+ return notifPrepara(N).then(() => notifPermissao(N, true)).then(p => {
+  if (p !== "granted") throw new Error(NOTIF_BLOQ);
+  const prox = notifAgenda(st, hojeISO(), Date.now())[0];
+  const corpo = prox ? "Próximo aviso: " + fDiaBR(prox.data) + " às " + notifHoraTxt(notifCfg(st)) + " — " + prox.titulo : "Nenhum aviso agendado no momento.";
+  return N.schedule({
+   notifications: [ {
+    id: 2,
+    title: notifTitulo("🔔 Teste do InvestTrack"),
+    body: corpo,
+    largeBody: corpo,
+    channelId: NOTIF_CANAL,
+    iconColor: notifCor(),
+    isExactNotification: false,
+    extra: {
+     tipo: "teste"
+    },
+    schedule: {
+     at: new Date(Date.now() + 3e3).toISOString(),
+     allowWhileIdle: true
+    }
+   } ]
+  });
+ });
+}
+
+function useNotifNativo(state, ready, dispatch) {
+ const ref = useRef(null);
+ ref.current = ready ? state : null;
+ const pronto = useRef(false);
+ pronto.current = !!ready;
+ const fila = useRef([]);
+ const descarrega = () => {
+  if (!pronto.current) return;
+  const q = fila.current;
+  fila.current = [];
+  q.forEach(a => dispatch(a));
+ };
+ useEffect(() => {
+  if (!ready || !nativoNotif()) return;
+  const t = setTimeout(() => {
+   notifSincroniza(state).catch(() => {});
+  }, 2e3);
+  return () => clearTimeout(t);
+ }, [ ready, state ]);
+ useEffect(() => {
+  descarrega();
+ }, [ ready ]);
+ useEffect(() => {
+  const N = nativoNotif();
+  if (!N || typeof document === "undefined") return;
+  const vis = () => {
+   if (document.visibilityState === "visible" && ref.current) notifSincroniza(ref.current).catch(() => {});
+  };
+  document.addEventListener("visibilitychange", vis);
+  let h = null;
+  try {
+   h = N.addListener("localNotificationActionPerformed", ev => {
+    const ex = ((ev || {}).notification || {}).extra || {};
+    if (ev && ev.actionId === "feito" && +ex.irpf > 0) fila.current.push({
+     type: "SET_NOTIFCFG",
+     p: {
+      irpfFeito: +ex.irpf
+     }
+    });
+    descarrega();
+   });
   } catch (e) {}
   return () => {
    document.removeEventListener("visibilitychange", vis);
@@ -3652,6 +4035,7 @@ const INIT = {
  dtCfg: DT_CFG_PADRAO,
  bcbCfg: BCB_CFG_PADRAO,
  bkpCfg: BKP_CFG_PADRAO,
+ notifCfg: NOTIF_CFG_PADRAO,
  events: SEED_EVENTS,
  provents: SEED_PROVENTS,
  irpf: SEED_IRPF,
@@ -3985,6 +4369,10 @@ function mesclaSeeds(saved, atual) {
   bkpCfg: {
    ...BKP_CFG_PADRAO,
    ...saved.bkpCfg || {}
+  },
+  notifCfg: {
+   ...NOTIF_CFG_PADRAO,
+   ...saved.notifCfg || {}
   },
   brapiToken: nz(saved.brapiToken, base.brapiToken || ""),
   alphaKey: nz(saved.alphaKey, base.alphaKey || ""),
@@ -5291,6 +5679,16 @@ function reducer(s, a) {
    }
   };
 
+ case "SET_NOTIFCFG":
+  return {
+   ...s,
+   notifCfg: {
+    ...NOTIF_CFG_PADRAO,
+    ...s.notifCfg || {},
+    ...a.p || {}
+   }
+  };
+
  default:
   return s;
  }
@@ -5298,7 +5696,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v70.92";
+const APP_VER = "v70.93";
 
 const APP_BUILD = temDados => TEM_SEED_EMBUTIDO() ? "com SEED" : temDados ? "" : "sem dados";
 
@@ -20624,10 +21022,79 @@ function ConfigPage({state: state, dispatch: dispatch}) {
  })}
       aberto=${!!sec.dt} onToggle=${abre("dt")}/>
 
+        ${ehNativo() ? html`<${NotifBox} state=${state} dispatch=${dispatch} aberto=${!!sec.notif} onToggle=${abre("notif")}/>` : null}
+
         <${BackupBox} state=${state} dispatch=${dispatch} aberto=${!!sec.bkp} onToggle=${abre("bkp")}/>
 
         <${RiscoBox} dispatch=${dispatch} aberto=${!!sec.risco} onToggle=${abre("risco")}/>
   </div>`;
+}
+
+function NotifBox({state: state, dispatch: dispatch, aberto: aberto, onToggle: onToggle}) {
+ const N = nativoNotif(), cfg = notifCfg(state);
+ const [perm, setPerm] = useState("");
+ const [msg, setMsg] = useState(null);
+ useEffect(() => {
+  if (!N || !aberto) return;
+  let vivo = true;
+  notifPermissao(N, false).then(p => {
+   if (vivo) setPerm(p);
+  });
+  return () => {
+   vivo = false;
+  };
+ }, [ aberto ]);
+ const set = p => dispatch({
+  type: "SET_NOTIFCFG",
+  p: p
+ });
+ const prox = aberto && N ? notifAgenda(state, hojeISO(), Date.now()).slice(0, 6) : [];
+ const Y = +hojeISO().slice(0, 4), declarou = +cfg.irpfFeito >= Y;
+ const testa = () => {
+  setMsg(null);
+  notifTesta(state).then(() => {
+   setPerm("granted");
+   setMsg({
+    c: "ok",
+    t: "Aviso de teste a caminho — confira a barra de notificações em alguns segundos."
+   });
+  }, e => setMsg({
+   c: "err",
+   t: String(e && e.message || e)
+  }));
+ };
+ const B = "w-full border rounded-xl px-2 py-2.5 text-xs font-semibold border-slate-200 text-slate-600 hover:bg-slate-50";
+ return html`<${Card} className="p-5 space-y-3">
+    <h3 className="font-bold text-slate-700 flex items-center gap-2 cursor-pointer select-none" onClick=${onToggle}>
+      <span className="w-7 h-7 bg-yellow-100 rounded-lg flex items-center justify-center text-sm">🔔</span>
+      Notificações
+      <span className="ml-auto text-xs text-slate-400 font-normal flex-shrink-0"> ${aberto ? "▼" : "▶"}</span>
+    </h3>
+    ${aberto && (!N ? html`<p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">${NOTIF_SEM_APK}</p>` : html`<div className="space-y-3">
+        <p className="text-[11px] text-slate-400 leading-relaxed">Os avisos são agendados a partir do que está lançado, sempre que o app é aberto ou alterado, e o Android os mostra na hora marcada mesmo com o app fechado. Nada é buscado na internet em segundo plano.</p>
+        ${perm && perm !== "granted" ? html`<p className="text-[11px] text-rose-500 leading-relaxed">${NOTIF_BLOQ}</p>` : null}
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-slate-500 font-semibold">Horário dos avisos</span>
+          <input type="time" value=${notifHoraTxt(cfg)} className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
+            onChange=${e => {
+  const v = String(e.target.value || "");
+  if (/^\d{2}:\d{2}$/.test(v)) set({
+   hora: v
+  });
+ }}/>
+        </div>
+        ${NOTIF_TIPOS.map(([k, rot, sub]) => html`<${Chave} key=${k} on=${!!cfg[k]} rot=${rot} sub=${sub} onChange=${v => set({
+  [k]: v
+ })}/>`)}
+        ${declarou ? html`<p className="text-[11px] text-emerald-600 leading-relaxed">Declaração do IRPF ${Y} marcada como feita: os lembretes dela pararam.${" "}<button type="button" className="underline font-semibold" onClick=${() => set({
+  irpfFeito: 0
+ })}>Voltar a lembrar</button></p>` : null}
+        <p className="text-xs font-bold text-slate-500 pt-1">Próximos avisos</p>
+        ${prox.length ? html`<ul className="text-[11px] text-slate-500 space-y-0.5">${prox.map((x, i) => html`<li key=${i}><b>${fDiaBR(x.data)}</b>${" · "}${x.titulo}</li>`)}</ul>` : html`<p className="text-[11px] text-slate-400">Nenhum aviso agendado no momento.</p>`}
+        <button type="button" onClick=${testa} className=${B}>🔔 Enviar aviso de teste</button>
+        ${msg ? html`<p className=${"text-[11px] leading-relaxed " + (msg.c === "ok" ? "text-emerald-600" : "text-rose-500")}>${msg.t}</p>` : null}
+      </div>`)}
+  </${Card}>`;
 }
 
 function RiscoBox({dispatch: dispatch, aberto: aberto, onToggle: onToggle}) {
@@ -21658,6 +22125,7 @@ function App() {
  const [page, setPage] = useState("dashboard");
  const sync = useSync(state, dispatch);
  useAutoBackupNativo(state, ready);
+ useNotifNativo(state, ready, dispatch);
  useMemo(() => {
   if (!ready) return;
   aplicaBaseHist(state.baseHist);

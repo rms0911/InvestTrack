@@ -1,7 +1,7 @@
 {
   "name": "investtrack-nativo",
   "version": "1.0.0",
-  "description": "Moldura nativa (Capacitor) do InvestTrack \u2014 CLAUDE.md \u00a792",
+  "description": "Moldura nativa (Capacitor) do InvestTrack — CLAUDE.md §92",
   "scripts": {},
   "keywords": [],
   "author": "",
@@ -9,7 +9,8 @@
   "dependencies": {
     "@capacitor/android": "9.2.0",
     "@capacitor/cli": "9.2.0",
-    "@capacitor/core": "9.2.0"
+    "@capacitor/core": "9.2.0",
+    "@capacitor/local-notifications": "9.0.0"
   },
   "private": true
 }
