@@ -1,8 +1,8 @@
-// InvestTrack — service worker (v70.87–v70.89, CLAUDE.md §88–§90)
+// InvestTrack — service worker (v70.87–v70.90, CLAUDE.md §88–§92)
 // Guarda o app no aparelho para abrir sem internet, e entrega a versão nova só quando o
 // Rodrigo toca em "Atualizar" (o app manda a mensagem "pular"). Cada pasta publicada —
 // principal e teste/ — tem o seu, e os caches de uma não encostam nos da outra.
-const VER="v70.89";
+const VER="v70.92";
 const BASE="investtrack|"+self.registration.scope+"|";
 const CACHE=BASE+VER;
 const ARQS=["./","index.html","manifest.webmanifest","icon-192.png","icon-512.png"];
