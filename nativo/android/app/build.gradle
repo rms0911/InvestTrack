@@ -26,12 +26,12 @@ android {
     }
     // Dois apps, como a PWA (CLAUDE.md §92.2, item 5): o principal abre o endereço publicado e o
     // TESTE abre /teste/. applicationId diferente = gaveta própria no aparelho, pastas próprias.
-    // O endereço do TESTE vem de src/teste/assets/capacitor.config.json, que o robô gera a partir
+    // O endereço do TESTE vem de src/piloto/assets/capacitor.config.json, que o robô gera a partir
     // do principal (uma fonte só para o resto da configuração).
     flavorDimensions = ["endereco"]
     productFlavors {
         principal { dimension "endereco" }
-        teste {
+        piloto {   // o app "InvestTrack TESTE"; a Gradle não aceita sabor começando por "test"
             dimension "endereco"
             applicationIdSuffix ".teste"
         }
