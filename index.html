@@ -3291,6 +3291,30 @@ const ehWindows = () => ehNativo() && nativoPlat() === "windows";
 
 const nomeAppNativo = () => ehWindows() ? "app do Windows" : "app Android";
 
+const nativoRede = () => {
+ try {
+  const c = typeof window !== "undefined" && window.Capacitor;
+  return c && c.isNativePlatform && c.isNativePlatform() && c.Plugins && c.Plugins.Rede || null;
+ } catch (e) {
+  return null;
+ }
+};
+
+function yahooAviso() {
+ if (nativoRede()) return {
+  ok: true,
+  t: "Yahoo Finance ativo neste " + nomeAppNativo() + ": sem chave e sem cota mensal, para Ações, FIIs, ETF Irlandês, Estados Unidos, cripto e o dólar. Se o Yahoo falhar, cada ativo cai na hora na fonte de reserva (brapi.dev, Alpha Vantage, Twelve Data, Binance, AwesomeAPI)."
+ };
+ if (ehNativo()) return {
+  ok: false,
+  t: "Este " + nomeAppNativo() + " ainda não tem o Yahoo Finance: instale a versão nova (" + (ehWindows() ? "InvestTrack-Windows.exe" : "InvestTrack.apk") + "). Até lá valem as fontes abaixo."
+ };
+ return {
+  ok: false,
+  t: "O Yahoo Finance (sem chave e sem cota mensal) não está disponível nesta versão (navegador/PWA/HTML): o navegador bloqueia a consulta. Ele está disponível nos apps InvestTrack para Android (APK) e Windows (EXE). Aqui valem as fontes abaixo."
+ };
+}
+
 const nativoH = (chave, nome) => ({
  __nativo: true,
  kind: "directory",
@@ -6011,7 +6035,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v70.98 STABLE";
+const APP_VER = "v70.99 STABLE";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -14547,6 +14571,234 @@ const ehCotaTwelve = (r, d) => {
 
 const ehCotaAwesome = (r, d) => !!(r && r.status === 429 || d && +d.status === 429 || /quota|limit/i.test(String((d && (d.code || "")) + " " + (d && (d.message || "")))));
 
+const YAHOO_MS = 400;
+
+const YAHOO_CLASSES = {
+ FX: 1,
+ ACAO: 1,
+ FII: 1,
+ ETF_IR: 1,
+ ETF_US: 1,
+ CRIPTO: 1
+};
+
+const YAHOO_MOEDA = {
+ FX: "BRL",
+ ACAO: "BRL",
+ FII: "BRL",
+ ETF_IR: "USD",
+ ETF_US: "USD",
+ CRIPTO: "BRL"
+};
+
+const RESERVA_NOME = {
+ FX: "AwesomeAPI",
+ ACAO: "brapi.dev",
+ FII: "brapi.dev",
+ ETF_IR: "Alpha Vantage",
+ ETF_US: "Twelve Data",
+ CRIPTO: "Binance/AwesomeAPI"
+};
+
+function yahooSimbolo(classe, ticker) {
+ const t = String(ticker || "").trim().toUpperCase();
+ if (classe === "FX") return "BRL=X";
+ if (classe === "ACAO" || classe === "FII") return t + ".SA";
+ if (classe === "ETF_IR") return ALPHA_SYM[t] ? ALPHA_SYM[t].replace(/\.LON$/, ".L") : t + ".L";
+ if (classe === "ETF_US") return TWELVE_US_SYM[t] || t;
+ if (classe === "CRIPTO") return t + "-BRL";
+ return null;
+}
+
+const yahooUrl = (sym, comHist) => "https://query1.finance.yahoo.com/v8/finance/chart/" + encodeURIComponent(sym) + "?interval=1mo&range=" + (comHist ? "10y" : "1mo");
+
+function yahooLe(d, moeda) {
+ const ch = d && d.chart, r = ch && ch.result && ch.result[0];
+ if (!r) {
+  const e = ch && ch.error;
+  return {
+   erro: String(e && (e.description || e.code) || "sem dados")
+  };
+ }
+ const m = r.meta || {};
+ if (moeda && String(m.currency || "") !== moeda) return {
+  erro: "moeda " + (m.currency || "?") + ", esperado " + moeda
+ };
+ const px = +m.regularMarketPrice;
+ if (!(px > 0)) return {
+  erro: "sem cotação"
+ };
+ const off = +m.gmtoffset || 0, ts = Array.isArray(r.timestamp) ? r.timestamp : [];
+ const q = r.indicators && r.indicators.quote && r.indicators.quote[0] || {}, cl = q.close || [];
+ const fech = {};
+ ts.forEach((t, i) => {
+  const c = +cl[i];
+  if (c > 0 && isFinite(+t)) fech[idxDeTs((+t + off) * 1e3)] = c;
+ });
+ return {
+  px: px,
+  meses: Object.keys(fech).map(i => [ +i, fech[i] ])
+ };
+}
+
+async function yahooGet(R, url) {
+ const o = await R.get({
+  url: url
+ });
+ let d = null;
+ try {
+  d = JSON.parse(o && o.texto || "");
+ } catch (e) {}
+ return {
+  status: +(o && o.status) || 0,
+  d: d
+ };
+}
+
+async function yahooClasse(state, classe, list, msg, sig) {
+ const R = nativoRede();
+ const out = {
+  prices: {},
+  hist: {},
+  faltam: [],
+  recusou: false
+ };
+ if (!R) {
+  out.faltam = list.slice();
+  return out;
+ }
+ for (let i = 0; i < list.length; i++) {
+  const a = list[i];
+  if (cancelado(sig) || out.recusou) {
+   out.faltam.push(a);
+   continue;
+  }
+  if (i > 0) await espera(YAHOO_MS, sig);
+  if (cancelado(sig)) {
+   out.faltam.push(a);
+   continue;
+  }
+  const piso = classe === "FX" ? null : pisoPx(state, a.ticker);
+  const comHist = classe !== "FX" && buracosPx(state.pxHist, a.ticker, piso).length > 0;
+  try {
+   msg("Yahoo: " + (classe === "FX" ? "dólar" : a.ticker) + "...");
+   const r = await yahooGet(R, yahooUrl(yahooSimbolo(classe, a.ticker), comHist));
+   if (r.status === 429) {
+    out.recusou = true;
+    out.faltam.push(a);
+    continue;
+   }
+   const l = yahooLe(r.d, YAHOO_MOEDA[classe]);
+   if (l.erro) {
+    out.faltam.push(a);
+    continue;
+   }
+   out.prices[a.ticker] = l.px;
+   if (comHist) {
+    const m = mapaBuracos(state.pxHist, a.ticker, l.meses, piso);
+    if (m) out.hist[a.ticker] = m;
+   }
+  } catch (e) {
+   out.faltam.push(a);
+  }
+ }
+ return out;
+}
+
+async function syncComYahoo(state, dispatch, classe, onMsg, sig) {
+ const msg = onMsg || (() => {});
+ const manual = state.manualPx || {};
+ const list = classe === "FX" ? state.manualFx ? [] : [ {
+  ticker: "USD"
+ } ] : (state.assets || []).filter(a => a.type === classe && !manual[a.ticker]);
+ if (!list.length) return syncClasseNu(state, dispatch, classe, onMsg, sig);
+ const y = await yahooClasse(state, classe, list, msg, sig);
+ const nY = Object.keys(y.prices).length;
+ if (nY) {
+  if (classe === "FX") dispatch({
+   type: "UPD_FX",
+   v: y.prices.USD
+  }); else dispatch({
+   type: "UPD_PX",
+   p: y.prices
+  });
+  dispatch({
+   type: "UPD_SYNC_CLS",
+   classe: classe,
+   ts: (new Date).toISOString()
+  });
+ }
+ const nH = contaMeses(y.hist);
+ if (nH) dispatch({
+  type: "PREENCHE_PX",
+  p: y.hist
+ });
+ const notas = [];
+ if (nY) notas.push(nY + " pelo Yahoo Finance");
+ if (nH) notas.push(nH + " mês(es) de histórico preenchido(s)");
+ if (y.recusou) notas.push("Yahoo recusou por excesso de consultas");
+ const reserva = y.faltam.map(a => classe === "FX" ? "dólar" : a.ticker);
+ if (!y.faltam.length && classe !== "ETF_US" || cancelado(sig)) return {
+  classe: classe,
+  n: nY,
+  erros: [],
+  notas: notas,
+  nYahoo: nY,
+  reserva: []
+ };
+ const falt = {};
+ y.faltam.forEach(a => {
+  falt[a.ticker] = 1;
+ });
+ const st2 = classe === "FX" ? state : {
+  ...state,
+  assets: (state.assets || []).filter(a => a.type !== classe || falt[a.ticker])
+ };
+ const r = await syncClasseNu(st2, dispatch, classe, onMsg, sig);
+ if (reserva.length) notas.push("reserva (" + RESERVA_NOME[classe] + "): " + reserva.join(", "));
+ const erros = (r.erros || []).filter(e => !(nY && /^Nenhum/.test(e)));
+ return {
+  ...r,
+  classe: classe,
+  n: nY + (r.n || 0),
+  erros: erros,
+  notas: notas.concat(r.notas || []),
+  nYahoo: nY,
+  reserva: reserva
+ };
+}
+
+const BINANCE_API = "https://api.binance.com/api/v3/";
+
+async function binanceCripto(state, list, msg, sig) {
+ const out = {
+  prices: {},
+  hist: {}
+ };
+ for (const a of list) {
+  if (cancelado(sig)) break;
+  const sym = String(a.ticker || "").trim().toUpperCase() + "BRL";
+  try {
+   msg("Binance: " + a.ticker + "...");
+   const r = await fetchSig(BINANCE_API + "ticker/price?symbol=" + encodeURIComponent(sym), sig);
+   const d = await r.json();
+   const px = d ? +d.price : 0;
+   if (!(px > 0)) continue;
+   out.prices[a.ticker] = px;
+   const piso = pisoPx(state, a.ticker);
+   if (buracosPx(state.pxHist, a.ticker, piso).length && !cancelado(sig)) {
+    const r2 = await fetchSig(BINANCE_API + "klines?symbol=" + encodeURIComponent(sym) + "&interval=1M&limit=120", sig);
+    const d2 = await r2.json();
+    if (Array.isArray(d2)) {
+     const m = mapaBuracos(state.pxHist, a.ticker, d2.map(k => [ idxDeTs(+k[0]), +k[4] ]), piso);
+     if (m) out.hist[a.ticker] = m;
+    }
+   }
+  } catch (e) {}
+ }
+ return out;
+}
+
 async function syncClasse(state, dispatch, classe, onMsg, sig) {
  if (semConexao()) return {
   n: 0,
@@ -14554,7 +14806,7 @@ async function syncClasse(state, dispatch, classe, onMsg, sig) {
   cancelado: false,
   semConexao: true
  };
- const r = await syncClasseNu(state, dispatch, classe, onMsg, sig);
+ const r = nativoRede() && YAHOO_CLASSES[classe] ? await syncComYahoo(state, dispatch, classe, onMsg, sig) : await syncClasseNu(state, dispatch, classe, onMsg, sig);
  return cancelado(sig) ? {
   ...r,
   erros: [],
@@ -15018,8 +15270,8 @@ async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
   };
  }
  if (classe === "CRIPTO") {
-  const list = (state.assets || []).filter(a => a.type === "CRIPTO" && !manual[a.ticker]);
-  if (!list.length) {
+  const list0 = (state.assets || []).filter(a => a.type === "CRIPTO" && !manual[a.ticker]);
+  if (!list0.length) {
    erros.push("Nenhuma cripto on-line nesta classe");
    return {
     classe: classe,
@@ -15027,14 +15279,38 @@ async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
     erros: erros
    };
   }
+  const bz = await binanceCripto(state, list0, msg, sig);
+  const nB = Object.keys(bz.prices).length, nBH = contaMeses(bz.hist);
+  if (nB) {
+   dispatch({
+    type: "UPD_PX",
+    p: bz.prices
+   });
+   stamp();
+  }
+  if (nBH) dispatch({
+   type: "PREENCHE_PX",
+   p: bz.hist
+  });
+  const notasB = [];
+  if (nB) notasB.push(nB + " pela Binance");
+  if (nBH) notasB.push(nBH + " mês(es) de histórico preenchido(s)");
+  const list = list0.filter(a => !(a.ticker in bz.prices));
+  if (!list.length || cancelado(sig)) return {
+   classe: classe,
+   n: nB,
+   erros: erros,
+   notas: notasB
+  };
   const hist = {};
   const ctW = cotaAtiva(state, "awesome");
   if (ctW && ctW.exato) {
    erros.push("Cripto: " + cotaFrase("awesome", ctW));
    return {
     classe: classe,
-    n: 0,
-    erros: erros
+    n: nB,
+    erros: erros,
+    notas: notasB
    };
   }
   let cotaW = null;
@@ -15053,8 +15329,9 @@ async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
     erros.push("Cripto: " + cotaFrase("awesome", cotaW));
     return {
      classe: classe,
-     n: 0,
+     n: nB,
      erros: erros,
+     notas: notasB,
      cota: {
       fonte: "awesome",
       v: cotaW
@@ -15109,10 +15386,10 @@ async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
    type: "PREENCHE_PX",
    p: hist
   });
-  const notas = nH ? [ nH + " mês(es) de histórico preenchido(s)" ] : [];
+  const notas = notasB.concat(nH ? [ nH + " mês(es) de histórico preenchido(s)" ] : []);
   return {
    classe: classe,
-   n: Object.keys(prices).length,
+   n: nB + Object.keys(prices).length,
    erros: erros,
    notas: notas
   };
@@ -15190,6 +15467,8 @@ async function syncCotacoes(state, dispatch, onMsg, sig) {
  const ordem = [ "FX", "ACAO", "FII", "ETF_IR", "ETF_US", "RENDA_FIXA", "CRIPTO" ];
  let n = 0;
  const erros = [];
+ let nYahoo = 0;
+ const reserva = [];
  let st = state;
  for (const c of ordem) {
   if (cancelado(sig)) break;
@@ -15203,6 +15482,8 @@ async function syncCotacoes(state, dispatch, onMsg, sig) {
    }
   };
   n += res.n;
+  nYahoo += res.nYahoo || 0;
+  (res.reserva || []).forEach(t => reserva.push(t));
   res.erros.forEach(e => {
    if (!/^Nenhum|^Nenhuma/.test(e)) erros.push(e);
   });
@@ -15211,8 +15492,23 @@ async function syncCotacoes(state, dispatch, onMsg, sig) {
  return marcaRede({
   n: n,
   erros: cancelado(sig) ? [] : erros,
-  cancelado: cancelado(sig)
+  cancelado: cancelado(sig),
+  nYahoo: nYahoo,
+  reserva: reserva
  });
+}
+
+function textoFontes(res) {
+ if (!res || !res.nYahoo && !(res.reserva || []).length) return "";
+ const p = [];
+ if (res.nYahoo) p.push(res.nYahoo + " pelo Yahoo Finance");
+ if ((res.reserva || []).length) p.push("reserva: " + res.reserva.join(", "));
+ return " (" + p.join("; ") + ")";
+}
+
+function YahooAvisoLinha() {
+ const a = yahooAviso();
+ return html`<div className=${"rounded-xl px-4 py-2 text-[11px] leading-relaxed border " + (a.ok ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-slate-50 border-slate-200 text-slate-500")}>${a.t}</div>`;
 }
 
 function LacunasCard({state: state, dispatch: dispatch}) {
@@ -15374,7 +15670,7 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
    v: nome + ": " + resumeErros(res.erros)
   }); else if (res.erros.length) setMsg({
    t: "ok",
-   v: "✓ " + nome + ": " + res.n + " atualizada(s) · " + resumeErros(res.erros)
+   v: "✓ " + nome + ": " + res.n + " atualizada(s)" + (res.notas && res.notas.length ? " · " + res.notas.join(" · ") : "") + " · " + resumeErros(res.erros)
   }); else {
    const unid = classe === "RENDA_FIXA" ? " índice(s) atualizado(s)" : " cotação(ões) atualizada(s)";
    const nt = res.notas && res.notas.length ? " · " + res.notas.join(" · ") : "";
@@ -15406,10 +15702,10 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
    v: resumeErros(res.erros)
   }); else if (res.erros.length) setMsg({
    t: "ok",
-   v: "✓ " + res.n + " atualizadas · " + resumeErros(res.erros)
+   v: "✓ " + res.n + " atualizadas" + textoFontes(res) + " · " + resumeErros(res.erros)
   }); else setMsg({
    t: "ok",
-   v: "✓ " + res.n + " cotações atualizadas"
+   v: "✓ " + res.n + " cotações atualizadas" + textoFontes(res)
   });
  };
  const pendentes = Object.entries(manual).filter(([t, v]) => {
@@ -15476,7 +15772,7 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 className="text-2xl font-black text-slate-800 tracking-tight">Cotações</h2>
-        <p className="text-[10px] text-slate-300">Cada classe tem botão e horário próprios · digite um preço para sobrepor manualmente. Fontes: brapi.dev · Alpha Vantage (ETF IR) · Twelve Data (ETF US) · AwesomeAPI (Dólar/Cripto)</p>
+        <p className="text-[10px] text-slate-300">Cada classe tem botão e horário próprios · digite um preço para sobrepor manualmente. Fontes: ${nativoRede() ? "Yahoo Finance; reserva: " : ""}brapi.dev · Alpha Vantage (ETF IR) · Twelve Data (ETF US) · Binance (Cripto) · AwesomeAPI (Dólar)</p>
       </div>
       <div className="flex items-center gap-2">
         ${btnManuais}
@@ -15488,6 +15784,7 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
     </div>
     ${avisos.length > 0 && html`<div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-sm font-medium text-amber-700 space-y-1">${avisos.map((a, i) => html`<div key=${i}>${a}</div>`)}</div>`}
     ${msg && html`<div className=${"border rounded-xl px-4 py-2.5 text-sm font-medium " + MC[msg.t]}>${msg.v}</div>`}
+    <${YahooAvisoLinha}/>
 
     <${Card} className="p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -21284,12 +21581,13 @@ function ConfigPage({state: state, dispatch: dispatch}) {
  }}>
       <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-800 space-y-2 leading-relaxed">
         <p className="font-bold">O que o botão "⟳ Atualizar" (menu Cotações) busca, e onde.</p>
+        <p className=${"rounded-lg px-3 py-2 border " + (yahooAviso().ok ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-white border-amber-200 text-slate-600")}><strong>Yahoo Finance:</strong> ${yahooAviso().t}</p>
         <p className="font-bold pt-1">Preço dos ativos</p>
         <p>• <strong>Ações e FIIs (B3):</strong> brapi.dev — token gratuito, 1.000 requisições/mês e 1 ativo por requisição: cada atualização de Ações e FIIs gasta uma requisição por ticker on-line. Preço de fechamento em R$.</p>
         <p>• <strong>Cota esgotada:</strong> quando uma fonte recusa por limite, uma faixa âmbar aparece no topo de todas as telas dizendo quando ela libera (toque para ver a janela e o consumo). Com a data exata conhecida, a classe fica pausada até lá, sem gastar chamada.</p>
         <p>• <strong>ETF Irlandês (IWDA, EIMI):</strong> Alpha Vantage — API key gratuita, 25 requisições/dia (basta para os 2 ETFs). Cotação em US$, Bolsa de Londres.</p>
         <p>• <strong>Estados Unidos (ETF e Stock):</strong> Twelve Data — API key gratuita, 800 requisições/dia. Cotação em US$, NYSE/Nasdaq.</p>
-        <p>• <strong>Bitcoin e demais criptos:</strong> AwesomeAPI — sem chave, sem cadastro. Preço em R$.</p>
+        <p>• <strong>Bitcoin e demais criptos:</strong> Binance (par em reais, ex.: BTCBRL) — sem chave, sem cadastro; o que ela não trouxer vai pela AwesomeAPI. Preço em R$.</p>
         <p>• <strong>Renda Fixa:</strong> não há preço para digitar. O selo diz de onde sai o valor: <strong>mercado</strong> quando o app tem o PU do Tesouro do mês corrente, e <strong>curva</strong> quando o valor é calculado pelo indexador contratado. Título bancário fica sempre na curva; Tesouro passa a <strong>mercado</strong> depois de sincronizar a Renda Fixa.</p>
         <p className="font-bold pt-1">Câmbio e indicadores</p>
         <p>• <strong>Dólar de hoje (USD → BRL):</strong> AwesomeAPI — sem chave. É o câmbio que converte a carteira dolarizada para reais no dashboard.</p>
