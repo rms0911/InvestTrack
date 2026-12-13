@@ -3278,6 +3278,19 @@ const nativoPasta = () => {
 
 const ehNativo = () => !!nativoPasta();
 
+const nativoPlat = () => {
+ try {
+  const c = typeof window !== "undefined" && window.Capacitor;
+  return String(c && c.getPlatform && c.getPlatform() || "");
+ } catch (e) {
+  return "";
+ }
+};
+
+const ehWindows = () => ehNativo() && nativoPlat() === "windows";
+
+const nomeAppNativo = () => ehWindows() ? "app do Windows" : "app Android";
+
 const nativoH = (chave, nome) => ({
  __nativo: true,
  kind: "directory",
@@ -3373,7 +3386,7 @@ function nuvemGravaEm(dir, nome, texto, passo, pre) {
  const p = passo || ((r, f) => Promise.resolve().then(f));
  if (dir && dir.__nativo) {
   const P = nativoPasta();
-  if (!P) return Promise.reject(new Error("A pasta é do app Android; aqui ela não está disponível."));
+  if (!P) return Promise.reject(new Error("A pasta é do " + nomeAppNativo() + "; aqui ela não está disponível."));
   return p(pre + "gravando", () => P.gravar({
    chave: dir.chave,
    nome: nome,
@@ -3411,7 +3424,7 @@ const ARQ_K = "arquivos";
 
 function nativoSalvaArquivo(nome, dados) {
  const P = nativoPasta();
- if (!P) return Promise.reject(new Error("Disponível só no app Android."));
+ if (!P) return Promise.reject(new Error("Disponível só nos apps (Android e Windows)."));
  return P.status({
   chave: ARQ_K
  }).then(s => s && s.ok ? null : P.escolher({
@@ -3564,7 +3577,11 @@ function useAutoBackupNativo(state, ready) {
   const P = nativoPasta();
   if (!P || typeof document === "undefined") return;
   const dispara = () => {
-   if (ref.current) autoBackupNativo(ref.current).catch(() => {});
+   const st = ref.current;
+   const pr = st ? Promise.all([ autoBackupNativo(st).catch(() => null), syncGravaAoSair(st).catch(() => null) ]) : Promise.resolve(null);
+   try {
+    window.__itAutoPromessa = pr;
+   } catch (e) {}
   };
   const vis = () => {
    if (document.visibilityState === "hidden") dispara();
@@ -3581,6 +3598,235 @@ function useAutoBackupNativo(state, ready) {
    } catch (e) {}
   };
  }, []);
+}
+
+const SYNC_NAO_MARCA = {
+ SET: 1,
+ MERGE_FX_MES: 1,
+ MERGE_IDX: 1,
+ PREENCHE_PX: 1,
+ UPD_PX: 1,
+ UPD_RATES: 1,
+ UPD_SYNC_CLS: 1,
+ COTA_API: 1,
+ SET_ONLINE: 1
+};
+
+const dispositivo = () => {
+ const p = nativoPlat();
+ return p === "android" ? "celular" : p === "windows" ? "PC" : "navegador";
+};
+
+function marcaAlteracao(s, a, n, agora, por) {
+ if (n === s || !a || SYNC_NAO_MARCA[a.type]) return n;
+ if (a.type === "UPD_FX" && a.manual !== true) return n;
+ return {
+  ...n,
+  alteradoEm: agora,
+  alteradoPor: por
+ };
+}
+
+function reducerApp(s, a) {
+ return marcaAlteracao(s, a, reducer(s, a), Date.now(), dispositivo());
+}
+
+const SYNC_LS = "it_sync" + GAVETA_SUF;
+
+function syncLe() {
+ try {
+  return JSON.parse(localStorage.getItem(SYNC_LS) || "null") || {};
+ } catch (e) {
+  return {};
+ }
+}
+
+function syncGuarda(o) {
+ try {
+  localStorage.setItem(SYNC_LS, JSON.stringify(o));
+ } catch (e) {}
+}
+
+function syncDecide(loc, drv, base) {
+ loc = +loc || 0;
+ drv = +drv || 0;
+ if (!drv) return "nada";
+ if (drv === loc) return "igual";
+ if (!(+base > 0)) return drv > loc ? "novo" : "nada";
+ const dM = drv > base, lM = loc > base;
+ if (dM && lM) return "conflito";
+ return dM ? "novo" : "nada";
+}
+
+function syncPodeGravar(loc, drv, base) {
+ loc = +loc || 0;
+ drv = +drv || 0;
+ if (!loc || loc === drv) return false;
+ if (!(+base > 0)) return drv < loc;
+ return loc > base && !(drv > base);
+}
+
+const syncNome = () => backupNome("fixo");
+
+function syncLeDrive() {
+ const P = nativoPasta();
+ if (!P || typeof P.ler !== "function") return Promise.resolve(null);
+ return Promise.resolve().then(() => P.status({
+  chave: NUVEM_K
+ })).then(s => {
+  if (!(s && s.ok)) return null;
+  return Promise.resolve().then(() => P.ler({
+   chave: NUVEM_K,
+   nome: syncNome()
+  })).then(r => {
+   let j = null;
+   try {
+    j = JSON.parse(r && r.texto || "");
+   } catch (e) {
+    j = null;
+   }
+   if (!j || typeof j !== "object" || !Array.isArray(j.assets)) return {
+    drv: 0,
+    invalido: true
+   };
+   return {
+    drv: +j.alteradoEm || +(r && r.lastModified) || 0,
+    por: j.alteradoPor || "",
+    j: j,
+    pasta: s.nome
+   };
+  }, e => e && e.code === "NAO_ACHOU" ? {
+   drv: 0,
+   pasta: s.nome
+  } : null);
+ }).catch(() => null);
+}
+
+function syncGravaAgora(st) {
+ const P = nativoPasta();
+ if (!P) return Promise.resolve({
+  ok: false
+ });
+ return Promise.resolve().then(() => P.gravar({
+  chave: NUVEM_K,
+  nome: syncNome(),
+  texto: backupTexto(st)
+ })).then(() => {
+  syncGuarda({
+   base: +st.alteradoEm || 0,
+   em: Date.now()
+  });
+  return {
+   ok: true
+  };
+ });
+}
+
+function syncGravaAoSair(st) {
+ if (!st || !bkpAuto(st) || !(st.assets || []).length) return Promise.resolve({
+  pulou: true
+ });
+ return syncLeDrive().then(d => {
+  if (!d) return {
+   pulou: "sem leitura"
+  };
+  const base = syncLe().base;
+  if (!syncPodeGravar(st.alteradoEm, d.drv, base)) return {
+   pulou: "nada a levar"
+  };
+  return syncGravaAgora(st);
+ });
+}
+
+function syncConfere(st) {
+ return syncLeDrive().then(d => {
+  if (!d) return null;
+  const base = syncLe().base, loc = +st.alteradoEm || 0;
+  const dec = syncDecide(loc, d.drv, base);
+  if (dec === "igual") {
+   syncGuarda({
+    base: loc,
+    em: Date.now()
+   });
+   return null;
+  }
+  if (dec !== "novo" && dec !== "conflito") return null;
+  return {
+   tipo: dec,
+   drv: d.drv,
+   por: d.por,
+   loc: loc,
+   j: d.j,
+   pasta: d.pasta
+  };
+ });
+}
+
+function useSyncDrive(state, dispatch, ready) {
+ const [aviso, setAviso] = useState(null);
+ const ref = useRef(state);
+ ref.current = state;
+ useEffect(() => {
+  if (!ready || !ehNativo()) return;
+  let vivo = true;
+  const confere = () => {
+   syncConfere(ref.current).then(a => {
+    if (vivo) setAviso(a);
+   }).catch(() => {});
+  };
+  confere();
+  const vis = () => {
+   if (document.visibilityState === "visible") confere();
+  };
+  document.addEventListener("visibilitychange", vis);
+  return () => {
+   vivo = false;
+   document.removeEventListener("visibilitychange", vis);
+  };
+ }, [ ready ]);
+ const carregar = () => {
+  const a = aviso;
+  if (!a || !a.j) return;
+  dispatch({
+   type: "SET",
+   payload: mesclaSeeds(a.j, ref.current)
+  });
+  syncGuarda({
+   base: a.drv,
+   em: Date.now()
+  });
+  setAviso(null);
+ };
+ const manter = () => {
+  const a = aviso;
+  if (!a) return;
+  syncGuarda({
+   base: a.drv,
+   em: Date.now()
+  });
+  setAviso(null);
+  if ((ref.current.assets || []).length && +ref.current.alteradoEm > 0) syncGravaAgora(ref.current).catch(() => {});
+ };
+ return {
+  aviso: aviso,
+  carregar: carregar,
+  manter: manter
+ };
+}
+
+function AvisoSync({sinc: sinc}) {
+ const a = sinc && sinc.aviso;
+ if (!a) return null;
+ const quem = a.por || "outro aparelho";
+ const conf = a.tipo === "conflito";
+ return html`<div className=${"mb-4 rounded-xl px-4 py-3 text-xs border " + (conf ? "bg-rose-50 border-rose-200 text-rose-800" : "bg-sky-50 border-sky-200 text-sky-800")}>
+    <p className="font-bold">${conf ? "⚠ Os dados mudaram nos dois lugares" : "☁️ Há dados mais novos no Drive"}</p>
+    <p className="mt-1 leading-relaxed">${conf ? "Desde a última vez que este aparelho e o Drive concordaram, houve alteração nos dois: no Drive (" + quem + ", " + fmtQuando(a.drv) + ") e aqui (" + (a.loc ? fmtQuando(a.loc) : "sem data") + "). Escolha qual fica — o outro continua nos backups diários da pasta." : "O arquivo " + syncNome() + " foi gravado no " + quem + " em " + fmtQuando(a.drv) + (a.loc ? "; os dados deste aparelho são de " + fmtQuando(a.loc) : "") + ". Carregar substitui os dados deste aparelho."}</p>
+    <div className="flex gap-2 mt-2">
+      <button onClick=${sinc.carregar} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold">Carregar do Drive</button>
+      <button onClick=${sinc.manter} className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-bold">Manter os deste aparelho</button>
+    </div>
+  </div>`;
 }
 
 const NOTIF_CFG_PADRAO = {
@@ -5731,7 +5977,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v70.94";
+const APP_VER = "v70.95";
 
 const APP_BUILD = temDados => TEM_SEED_EMBUTIDO() ? "com SEED" : temDados ? "" : "sem dados";
 
@@ -5761,7 +6007,7 @@ function primeiroMesDado(state) {
 }
 
 function usePersisted() {
- const [state, dispatch] = useReducer(reducer, INIT);
+ const [state, dispatch] = useReducer(reducerApp, INIT);
  const [ready, setReady] = useState(false);
  useEffect(() => {
   const CUR = toHistIdx(CURRENT_YEAR, CURRENT_MONTH);
@@ -21057,9 +21303,9 @@ function ConfigPage({state: state, dispatch: dispatch}) {
  })}
       aberto=${!!sec.dt} onToggle=${abre("dt")}/>
 
-        ${ehNativo() ? html`<${TravaBox} aberto=${!!sec.trava} onToggle=${abre("trava")}/>` : null}
+        ${ehNativo() && (!ehWindows() || nativoTrava()) ? html`<${TravaBox} aberto=${!!sec.trava} onToggle=${abre("trava")}/>` : null}
 
-        ${ehNativo() ? html`<${NotifBox} state=${state} dispatch=${dispatch} aberto=${!!sec.notif} onToggle=${abre("notif")}/>` : null}
+        ${ehNativo() && (!ehWindows() || nativoNotif()) ? html`<${NotifBox} state=${state} dispatch=${dispatch} aberto=${!!sec.notif} onToggle=${abre("notif")}/>` : null}
 
         <${BackupBox} state=${state} dispatch=${dispatch} aberto=${!!sec.bkp} onToggle=${abre("bkp")}/>
 
@@ -21539,13 +21785,17 @@ function AutoBkpBox({state: state, dispatch: dispatch}) {
  const B = "flex-1 min-w-0 border rounded-xl px-2 py-2.5 text-xs font-semibold leading-tight text-center border-slate-200 text-slate-600 hover:bg-slate-50";
  const linhaSt = !(st && st.em) ? "Ainda não houve backup automático neste aparelho." : st.ok ? "Último: " + fmtQuando(st.em) + " · " + res.map(x => x.nome + " em " + x.pasta).join(" · ") + (apagados ? " · antigos apagados: " + apagados : "") + (st.semRede ? " ·" + AVISO_NUVEM_OFFLINE : "") : "⚠ Último aviso: " + fmtQuando(st.em) + " · " + (st.erro || res.filter(x => !x.ok).map(x => x.pasta + ": " + x.erro).join(" · "));
  return html`<div className="border-t border-slate-100 pt-4 space-y-2">
-    <p className="text-xs font-bold text-slate-500">🤖 Backup automático (app Android)</p>
+    <p className="text-xs font-bold text-slate-500">🤖 Backup automático (${nomeAppNativo()})</p>
     <p className="text-[11px] text-slate-400 leading-relaxed">
-      Ao sair do app (trocar de app ou bloquear a tela), se algo mudou, grava <b>${BKP_PREFIXO}_auto_AAAA-MM-DD.json</b> na
+      ${ehWindows() ? "Ao fechar ou minimizar o app" : "Ao sair do app (trocar de app ou bloquear a tela)"}, se algo mudou, grava <b>${BKP_PREFIXO}_auto_AAAA-MM-DD.json</b> na
       pasta da nuvem${tbLocal ? " e na pasta local" : ""} — um arquivo por dia, substituído durante o dia. Ficam só
       os <b>${AUTO_MANTER} mais recentes</b>: os automáticos mais antigos são apagados sozinhos. O <b>${backupNome("fixo")}</b> e
       os demais arquivos da pasta <b>nunca</b> são tocados.</p>
-    <${Chave} on=${auto} rot="Backup automático ao sair do app ?"
+    <p className="text-[11px] text-slate-400 leading-relaxed">
+      <b>Celular e PC com os mesmos dados:</b> nessa hora o app também grava o <b>${syncNome()}</b> na pasta da
+      nuvem, se houve alteração e o arquivo não mudou no outro aparelho. Ao abrir, ele compara esse arquivo com
+      os dados daqui e pergunta antes de carregar a versão mais nova.</p>
+    <${Chave} on=${auto} rot=${ehWindows() ? "Backup automático ao fechar o app ?" : "Backup automático ao sair do app ?"}
       onChange=${v => dispatch({
   type: "SET_BKPCFG",
   p: {
@@ -22216,6 +22466,7 @@ function App() {
  const [page, setPage] = useState("dashboard");
  const sync = useSync(state, dispatch);
  useAutoBackupNativo(state, ready);
+ const sinc = useSyncDrive(state, dispatch, ready);
  useNotifNativo(state, ready, dispatch);
  useMemo(() => {
   if (!ready) return;
@@ -22272,7 +22523,7 @@ function App() {
   flex: 1,
   padding: "24px",
   minWidth: 0
- }}><${AvisoCota} state=${state}/>${renderPage()}</main>
+ }}><${AvisoSync} sinc=${sinc}/><${AvisoCota} state=${state}/>${renderPage()}</main>
   </div>`;
 }
 

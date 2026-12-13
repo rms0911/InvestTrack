@@ -17,6 +17,8 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -230,6 +232,48 @@ public class PastaPlugin extends Plugin {
             call.resolve(grava(chave, nome, dados));
         } catch (Exception e) {
             falha(call, e);
+        }
+    }
+
+    /**
+     * Lê um arquivo da pasta da chave (§97: o arquivo único que o celular e o PC dividem). Só
+     * LÊ — nunca cria nem apaga. Arquivo ausente rejeita com NAO_ACHOU, que a página trata como
+     * "ainda não existe". Teto de 50 MB: um backup do InvestTrack tem menos de 2 MB.
+     */
+    @PluginMethod
+    public void ler(PluginCall call) {
+        String chave = call.getString("chave", "");
+        String nome = call.getString("nome", "");
+        try {
+            if (!CHAVE_OK.matcher(chave).matches()) throw new ErroPasta("Chave de pasta inválida.", "CHAVE");
+            if (!NOME_OK.matcher(nome).matches()) throw new ErroPasta("Nome de arquivo inválido: " + nome, "NOME");
+            Uri uri = uriDe(chave);
+            if (uri == null) throw new ErroPasta("Nenhuma pasta escolhida ainda.", "SEM_PASTA");
+            if (!temPermissao(uri)) throw new ErroPasta("O Android não tem mais permissão para esta pasta. Escolha a pasta de novo.", "SEM_PERMISSAO");
+            DocumentFile dir = DocumentFile.fromTreeUri(getContext(), uri);
+            if (dir == null || !dir.exists()) throw new ErroPasta("A pasta não foi encontrada — pode ter sido renomeada ou removida. Escolha a pasta de novo.", "NAO_ACHOU_PASTA");
+            DocumentFile f = dir.findFile(nome);
+            if (f == null || !f.isFile()) throw new ErroPasta("Arquivo não encontrado.", "NAO_ACHOU");
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            try (InputStream in = getContext().getContentResolver().openInputStream(f.getUri())) {
+                if (in == null) throw new ErroPasta("O Android não abriu o arquivo para leitura.", "ABRIR");
+                byte[] b = new byte[65536];
+                int n;
+                while ((n = in.read(b)) > 0) {
+                    buf.write(b, 0, n);
+                    if (buf.size() > 50 * 1024 * 1024) throw new ErroPasta("Arquivo grande demais.", "GRANDE");
+                }
+            }
+            JSObject r = new JSObject();
+            r.put("nome", nome);
+            r.put("texto", new String(buf.toByteArray(), StandardCharsets.UTF_8));
+            long lm = 0;
+            try { lm = f.lastModified(); } catch (Exception ignorado) {}
+            if (lm > 0) r.put("lastModified", lm);
+            call.resolve(r);
+        } catch (Exception e) {
+            if (e instanceof ErroPasta) call.reject(e.getMessage(), ((ErroPasta) e).codigo);
+            else call.reject("Falha ao ler: " + e.getMessage(), "FALHA", e);
         }
     }
 
