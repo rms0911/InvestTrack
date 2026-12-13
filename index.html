@@ -3691,6 +3691,7 @@ function syncLeDrive() {
    };
    return {
     drv: +j.alteradoEm || +(r && r.lastModified) || 0,
+    carimbo: +j.alteradoEm || 0,
     por: j.alteradoPor || "",
     j: j,
     pasta: s.nome
@@ -3742,6 +3743,7 @@ function syncConfere(st) {
  return syncLeDrive().then(d => {
   if (!d) return null;
   const base = syncLe().base, loc = +st.alteradoEm || 0;
+  if (!loc && !d.carimbo) return null;
   const dec = syncDecide(loc, d.drv, base);
   if (dec === "igual") {
    syncGuarda({
@@ -6009,7 +6011,9 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v70.96 STABLE";
+const APP_VER = "v70.97 STABLE";
+
+const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
 const APP_BUILD = temDados => TEM_SEED_EMBUTIDO() ? "com SEED" : temDados ? "" : "sem dados";
 
@@ -22426,7 +22430,7 @@ function Sidebar({page: page, setPage: setPage, lastSync: lastSync, sync: sync, 
   color: "#334155",
   fontSize: 10,
   marginTop: "2px"
- }}>InvestTrack · ${APP_VER}${APP_BUILD(temDados) ? " · " + APP_BUILD(temDados) : ""}</div>
+ }}>InvestTrack · ${verTela(APP_VER)}${APP_BUILD(temDados) ? " · " + APP_BUILD(temDados) : ""}</div>
       </div>`}
     </div>
   </aside>`;
