@@ -1401,7 +1401,7 @@ dependencies = [
 
 [[package]]
 name = "investtrack"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "regex",
@@ -1410,6 +1410,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "windows",
+ "windows-future",
 ]
 
 [[package]]

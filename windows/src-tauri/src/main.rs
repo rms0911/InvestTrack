@@ -8,6 +8,9 @@
 // possível o backup automático ao fechar. A ÚNICA coisa que esta moldura apaga são os backups
 // automáticos antigos, e a trava mora AQUI (como no Java do Android, §92.3): só nome que case
 // exatamente "<prefixo>_auto_AAAA-MM-DD.json", só depois de gravar o do dia, nunca o recém-gravado.
+//
+// 1.1.0 (§98): Windows Hello (plugin "Trava", a mesma conversa do Android) e avisos com o app
+// aberto (plugin "LocalNotifications" de faz de conta, por cima dos avisos do Windows).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use base64::Engine;
@@ -16,14 +19,28 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
+
+mod sistema;
 
 const URL_APP: &str = "https://rms0911.github.io/InvestTrack/";
 const PRAZO_FECHAR_MS: u64 = 20_000;
 static FECHANDO: AtomicBool = AtomicBool::new(false);
+// O "AppUserModelID" dos avisos: o MESMO identificador que o instalador grava no atalho do
+// menu Iniciar. É por ele que o Windows sabe de quem é o aviso.
+const AUMID: &str = "io.github.rms0911.investtrack";
+// Windows Hello (§98): ao abrir e ao voltar depois de TRAVA_MIN minutos fora — o mesmo número
+// da página (TRAVA_MIN) e do Android (TRAVA_MS). "Fora" = janela minimizada ou atrás de outra.
+const TRAVA_MIN: u64 = 5;
+const TRAVA_MS: u64 = TRAVA_MIN * 60_000;
+static TRAVADO: AtomicBool = AtomicBool::new(false);
+static AUTENTICANDO: AtomicBool = AtomicBool::new(false);
+static SAIU_MS: AtomicU64 = AtomicU64::new(0);
+// Avisos que caíram com o app fechado aparecem ao abrir, se forem destes últimos dias.
+const ATRASO_MAX_DIAS: u64 = 7;
 
 #[derive(Serialize, Debug)]
 struct Erro {
@@ -227,6 +244,203 @@ fn pasta_gravar_auto(app: AppHandle, chave: String, prefixo: String, data: Strin
     Ok(r)
 }
 
+fn agora_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+fn arq_app(app: &AppHandle, nome: &str) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join(nome))
+}
+fn le_json(app: &AppHandle, nome: &str) -> Option<Value> {
+    arq_app(app, nome).and_then(|p| fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok())
+}
+fn grava_json(app: &AppHandle, nome: &str, v: &Value) -> Result<(), Erro> {
+    let p = arq_app(app, nome).ok_or_else(|| erro("FALHA", "Sem pasta de configuração do app."))?;
+    if let Some(d) = p.parent() {
+        let _ = fs::create_dir_all(d);
+    }
+    fs::write(&p, serde_json::to_string(v).unwrap_or_default()).map_err(|e| erro("FALHA", &format!("Não foi possível guardar: {e}")))
+}
+fn eval_main(app: &AppHandle, js: &str) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval(js);
+    }
+}
+
+// ── Windows Hello: o plugin "Trava" (§98) ─────────────────────────────────────
+// Quem tranca é a MOLDURA, como no Android (§96.2): ela decide antes de a página aparecer. A
+// escolha mora NESTE computador (trava.json), não no backup. Ligada por padrão.
+fn trava_ligada(app: &AppHandle) -> bool {
+    le_json(app, "trava.json").and_then(|v| v.get("ligada").and_then(|x| x.as_bool())).unwrap_or(true)
+}
+async fn hello_disponivel() -> (bool, String) {
+    tauri::async_runtime::spawn_blocking(sistema::hello_disponivel)
+        .await
+        .unwrap_or((false, sistema::SEM_HELLO.into()))
+}
+fn trava_json(app: &AppHandle, disp: &(bool, String)) -> Value {
+    json!({ "disponivel": disp.0, "ligada": trava_ligada(app), "motivo": disp.1, "minutos": TRAVA_MIN })
+}
+fn tranca(app: &AppHandle) {
+    TRAVADO.store(true, Ordering::SeqCst);
+    eval_main(app, "window.__itTrava&&window.__itTrava();");
+}
+
+// A ponte pergunta ao carregar a página: está trancado? Sem Windows Hello, destrava (§97.1:
+// "se não houver meios de bloqueio, abrir normalmente").
+#[tauri::command]
+async fn trava_estado() -> R {
+    if TRAVADO.load(Ordering::SeqCst) && !hello_disponivel().await.0 {
+        TRAVADO.store(false, Ordering::SeqCst);
+    }
+    Ok(json!({ "travado": TRAVADO.load(Ordering::SeqCst) }))
+}
+
+#[tauri::command]
+async fn trava_pedir(app: AppHandle) -> R {
+    if !TRAVADO.load(Ordering::SeqCst) {
+        return Ok(json!({ "travado": false }));
+    }
+    if AUTENTICANDO.swap(true, Ordering::SeqCst) {
+        return Ok(json!({ "travado": true, "emCurso": true }));
+    }
+    // O pedido abre na thread da janela, sobre ela; a espera é fora dela.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let hwnd: isize = janela_hwnd(&app);
+    let _ = app.run_on_main_thread(move || {
+        let _ = tx.send(sistema::hello_inicia(hwnd, "Desbloquear o InvestTrack"));
+    });
+    let res = tauri::async_runtime::spawn_blocking(move || match rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(op) => sistema::hello_espera(op),
+        Err(_) => sistema::Pedido::Destrava("O Windows Hello não abriu.".into()),
+    })
+    .await
+    .unwrap_or(sistema::Pedido::Destrava("O Windows Hello não respondeu.".into()));
+    SAIU_MS.store(0, Ordering::SeqCst); // a ida e a volta do pedido não contam como "fora"
+    AUTENTICANDO.store(false, Ordering::SeqCst);
+    match res {
+        sistema::Pedido::Ok => {
+            TRAVADO.store(false, Ordering::SeqCst);
+            Ok(json!({ "travado": false }))
+        }
+        sistema::Pedido::Mantem(m) => Ok(json!({ "travado": true, "motivo": m })),
+        sistema::Pedido::Destrava(m) => {
+            TRAVADO.store(false, Ordering::SeqCst); // regra 1: problema do aparelho nunca tranca fora
+            Ok(json!({ "travado": false, "motivo": m }))
+        }
+    }
+}
+#[cfg(windows)]
+fn janela_hwnd(app: &AppHandle) -> isize {
+    app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0)
+}
+#[cfg(not(windows))]
+fn janela_hwnd(_: &AppHandle) -> isize {
+    0
+}
+
+#[tauri::command]
+async fn trava_status(app: AppHandle) -> R {
+    let d = hello_disponivel().await;
+    Ok(trava_json(&app, &d))
+}
+
+#[tauri::command]
+async fn trava_ligar(app: AppHandle, ligada: bool) -> R {
+    let d = hello_disponivel().await;
+    if ligada && !d.0 {
+        return Err(erro("SEM_BLOQUEIO", &d.1));
+    }
+    grava_json(&app, "trava.json", &json!({ "ligada": ligada }))?;
+    if !ligada {
+        TRAVADO.store(false, Ordering::SeqCst);
+    }
+    Ok(trava_json(&app, &d))
+}
+
+#[tauri::command]
+async fn trava_bloquear(app: AppHandle) -> R {
+    let d = hello_disponivel().await;
+    if !d.0 || !trava_ligada(&app) {
+        return Err(erro("SEM_BLOQUEIO", if d.0 { "O bloqueio está desligado." } else { &d.1 }));
+    }
+    tranca(&app);
+    Ok(json!({}))
+}
+
+// ── Avisos: o plugin "LocalNotifications" de faz de conta (§98) ──────────────
+// Decisão do Rodrigo: no Windows, os avisos chegam COM O APP ABERTO. A agenda fica na ponte;
+// aqui só se mostra o aviso e se guarda a lista, para mostrar ao abrir o que caiu com o app
+// fechado.
+#[derive(serde::Deserialize)]
+struct Acao {
+    id: String,
+    titulo: String,
+}
+fn aviso_xml(titulo: &str, corpo: &str, acoes: &[Acao], extra: &Value) -> String {
+    let e = sistema::xml_esc;
+    let toque = json!({ "acao": "tap", "extra": extra }).to_string();
+    let mut x = format!(
+        "<toast launch=\"{}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual>",
+        e(&toque), e(titulo), e(corpo)
+    );
+    if !acoes.is_empty() {
+        x.push_str("<actions>");
+        for a in acoes.iter().take(5) {
+            let arg = json!({ "acao": a.id, "extra": extra }).to_string();
+            x.push_str(&format!("<action content=\"{}\" arguments=\"{}\" activationType=\"foreground\"/>", e(&a.titulo), e(&arg)));
+        }
+        x.push_str("</actions>");
+    }
+    x.push_str("</toast>");
+    x
+}
+// Tocar no aviso (ou num botão) traz a janela para a frente e entrega a ação à página, no
+// mesmo formato do plugin do Android ("Já declarei" grava irpfFeito, §95.2). Com o app já
+// fechado o Windows não tem a quem entregar: o toque só some com o aviso.
+fn aviso_tocado(app: &AppHandle, args: &str) {
+    let v: Value = serde_json::from_str(args).unwrap_or_else(|_| json!({ "acao": "tap" }));
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        let _ = w.eval(&format!("window.__itAvisoAcao&&window.__itAvisoAcao({v});"));
+    }
+}
+
+#[tauri::command]
+fn aviso_mostrar(app: AppHandle, titulo: String, corpo: String, acoes: Option<Vec<Acao>>, extra: Option<Value>) -> R {
+    let xml = aviso_xml(&titulo, &corpo, acoes.as_deref().unwrap_or(&[]), &extra.unwrap_or(json!({})));
+    let a2 = app.clone();
+    sistema::toast(AUMID, &xml, move |args| aviso_tocado(&a2, &args)).map_err(|e| erro("FALHA", &format!("O Windows não mostrou o aviso: {e}")))?;
+    Ok(json!({}))
+}
+
+#[tauri::command]
+fn aviso_permissao() -> R {
+    Ok(json!({ "display": if sistema::toast_ligado(AUMID) { "granted" } else { "denied" } }))
+}
+
+#[tauri::command]
+fn avisos_guardar(app: AppHandle, lista: Value) -> R {
+    let l: Vec<Value> = lista.as_array().cloned().unwrap_or_default().into_iter().take(200).collect();
+    grava_json(&app, "avisos.json", &Value::Array(l))?;
+    Ok(json!({}))
+}
+
+// Ao abrir: os que venceram com o app fechado (dos últimos ATRASO_MAX_DIAS dias) saem da lista
+// e voltam para a ponte mostrar; os futuros continuam agendados.
+#[tauri::command]
+fn avisos_atrasados(app: AppHandle) -> R {
+    let agora = agora_ms();
+    let lim = agora.saturating_sub(ATRASO_MAX_DIAS * 86_400_000);
+    let l = le_json(&app, "avisos.json").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let at = |v: &Value| v.get("at").and_then(|x| x.as_u64()).unwrap_or(0);
+    let atrasados: Vec<Value> = l.iter().filter(|v| at(v) <= agora && at(v) >= lim).cloned().collect();
+    let futuros: Vec<Value> = l.into_iter().filter(|v| at(v) > agora).collect();
+    grava_json(&app, "avisos.json", &Value::Array(futuros.clone()))?;
+    Ok(json!({ "atrasados": atrasados, "futuros": futuros }))
+}
+
 #[tauri::command]
 fn fechar_ok(app: AppHandle) {
     FECHANDO.store(true, Ordering::SeqCst);
@@ -243,9 +457,22 @@ fn main() {
             pasta_gravar,
             pasta_ler,
             pasta_gravar_auto,
+            trava_estado,
+            trava_pedir,
+            trava_status,
+            trava_ligar,
+            trava_bloquear,
+            aviso_mostrar,
+            aviso_permissao,
+            avisos_guardar,
+            avisos_atrasados,
             fechar_ok
         ])
         .setup(|app| {
+            sistema::define_aumid(AUMID);
+            // 🔴 Tranca ao ABRIR (processo novo), antes de a página existir. Sem Windows Hello,
+            // a primeira pergunta da ponte (trava_estado) destrava.
+            TRAVADO.store(trava_ligada(app.handle()), Ordering::SeqCst);
             let url = URL_APP.parse().expect("endereço do app");
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("InvestTrack")
@@ -257,6 +484,26 @@ fn main() {
             Ok(())
         })
         .on_window_event(|janela, ev| {
+            // "Fora" do app = janela minimizada ou atrás de outra (perdeu o foco). Voltar depois
+            // de TRAVA_MIN minutos tranca. O pedido do Windows Hello também tira o foco da
+            // janela: enquanto AUTENTICANDO, a ida e a volta não contam.
+            if let WindowEvent::Focused(foco) = ev {
+                if AUTENTICANDO.load(Ordering::SeqCst) {
+                    return;
+                }
+                if !*foco {
+                    if !TRAVADO.load(Ordering::SeqCst) {
+                        SAIU_MS.store(agora_ms(), Ordering::SeqCst);
+                    }
+                } else {
+                    let saiu = SAIU_MS.swap(0, Ordering::SeqCst);
+                    let app = janela.app_handle();
+                    if saiu > 0 && agora_ms().saturating_sub(saiu) >= TRAVA_MS && !TRAVADO.load(Ordering::SeqCst) && trava_ligada(app) {
+                        tranca(app);
+                    }
+                }
+                return;
+            }
             // Fechar a janela: avisa a página, que grava o backup e devolve "fechar_ok". Se a
             // página não responder (sem internet na 1ª abertura, página que não carregou), o
             // prazo fecha do mesmo jeito — o app nunca fica preso aberto.

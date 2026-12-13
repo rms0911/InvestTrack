@@ -1,6 +1,6 @@
 [package]
 name = "investtrack"
-version = "1.0.0"
+version = "1.1.0"
 description = "InvestTrack — app do Windows (CLAUDE.md §97)"
 edition = "2021"
 
@@ -14,6 +14,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 regex = "1"
+
+# Windows Hello e os avisos do Windows (§98). Mesma versão que o Tauri já usa (Cargo.lock).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Foundation", "Data_Xml_Dom", "UI_Notifications", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT", "Win32_UI_Shell"] }
+windows-future = "0.3"
 
 [profile.release]
 codegen-units = 1
