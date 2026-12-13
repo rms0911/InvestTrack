@@ -9,6 +9,7 @@
 // automáticos antigos, e a trava mora AQUI (como no Java do Android, §92.3): só nome que case
 // exatamente "<prefixo>_auto_AAAA-MM-DD.json", só depois de gravar o do dia, nunca o recém-gravado.
 //
+// 1.2.0 (§101): plugin "Rede" — o Yahoo Finance buscado por aqui, fora da regra de CORS.
 // 1.1.0 (§98): Windows Hello (plugin "Trava", a mesma conversa do Android) e avisos com o app
 // aberto (plugin "LocalNotifications" de faz de conta, por cima dos avisos do Windows).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -24,6 +25,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
+mod rede;
 mod sistema;
 
 const URL_APP: &str = "https://rms0911.github.io/InvestTrack/";
@@ -441,6 +443,18 @@ fn avisos_atrasados(app: AppHandle) -> R {
     Ok(json!({ "atrasados": atrasados, "futuros": futuros }))
 }
 
+// §101 (1.2.0): a página pede, a moldura busca — só nos domínios da lista fechada (rede.rs).
+#[tauri::command]
+async fn rede_get(url: String) -> R {
+    if !rede::url_ok(&url) {
+        return Err(erro("PROIBIDO", "Endereço não permitido."));
+    }
+    match rede::get(&url).await {
+        Ok((status, texto)) => Ok(json!({ "status": status, "texto": texto })),
+        Err(m) => Err(erro("REDE", &m)),
+    }
+}
+
 #[tauri::command]
 fn fechar_ok(app: AppHandle) {
     FECHANDO.store(true, Ordering::SeqCst);
@@ -466,6 +480,7 @@ fn main() {
             aviso_permissao,
             avisos_guardar,
             avisos_atrasados,
+            rede_get,
             fechar_ok
         ])
         .setup(|app| {

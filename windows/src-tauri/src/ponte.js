@@ -153,10 +153,13 @@
     ler:function(o){o=o||{};return chama("pasta_ler",{chave:o.chave,nome:o.nome});},
     addListener:ouve
   };
+  // §101 (1.2.0): a consulta das cotações por fora da página (lista fechada de domínios no Rust).
+  // Não segura o fechar (`livre`): cotação não é gravação.
+  var Rede={get:function(o){return livre("rede_get",{url:o&&o.url});}};
   window.Capacitor={
     isNativePlatform:function(){return true;},
     getPlatform:function(){return "windows";},
-    Plugins:{Pasta:Pasta,Trava:Trava}
+    Plugins:{Pasta:Pasta,Trava:Trava,Rede:Rede}
   };
   // 🔴 Os avisos só aparecem para a página que sabe da chave "Avisar neste aparelho" (v70.96+,
   // que liga __itAvisosWindows). A página v70.94 do principal agendaria tudo no PC também — e

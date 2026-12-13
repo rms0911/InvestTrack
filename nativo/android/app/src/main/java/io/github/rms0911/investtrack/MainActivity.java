@@ -51,6 +51,8 @@ public class MainActivity extends BridgeActivity {
         // registra sozinho.
         registerPlugin(PastaPlugin.class);
         registerPlugin(TravaPlugin.class);
+        // §101: o Yahoo Finance buscado por aqui, fora da regra de CORS do WebView (lista fechada).
+        registerPlugin(RedePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         // O InvestTrack tem largura de projeto de 980px (<meta viewport width=980>, CLAUDE.md
