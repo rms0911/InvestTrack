@@ -5,11 +5,15 @@
 (function(){
   if(location.origin!=="https://rms0911.github.io")return;   // só o app; nunca outro site
   var I=function(){return window.__TAURI_INTERNALS__;};
+  var emVoo=0, ultimo=0;       // gravações em andamento: fechar nunca corta uma no meio
   function chama(cmd,args){
     return new Promise(function(ok,err){
       var t=I();
       if(!t||!t.invoke){var e=new Error("A moldura do Windows não respondeu.");e.code="FALHA";return err(e);}
-      t.invoke(cmd,args||{}).then(ok,function(x){
+      emVoo++;
+      var sai=function(){emVoo--;ultimo=Date.now();};
+      t.invoke(cmd,args||{}).then(function(r){sai();ok(r);},function(x){
+        sai();
         var e=new Error((x&&x.message)||String(x||"Falha."));
         if(x&&x.code)e.code=x.code;
         err(e);
@@ -40,13 +44,21 @@
   window.__itFechar=function(){
     try{window.__itAutoPromessa=null;}catch(e){}
     ouvintes.forEach(function(h){if(h.ev==="pausa"){try{h.cb({});}catch(e){}}});
-    var fim=function(){chama("fechar_ok",{}).catch(function(){});};
+    // Espera a promessa da página (v70.95+) E que nenhuma gravação esteja em andamento há
+    // 600 ms (página mais antiga, sem a promessa). Teto de 15 s; a moldura ainda tem o dela.
+    var t0=Date.now(), pronta=false, feito=false;
+    var fim=function(){if(feito)return;feito=true;
+      var t=I();if(t&&t.invoke)t.invoke("fechar_ok",{}).catch(function(){});};
     setTimeout(function(){
       var p=window.__itAutoPromessa;
-      if(!p||typeof p.then!=="function")return fim();
-      var feito=false, vai=function(){if(!feito){feito=true;fim();}};
-      p.then(vai,vai);
-      setTimeout(vai,15000);
+      if(p&&typeof p.then==="function")p.then(function(){pronta=true;},function(){pronta=true;});
+      else pronta=true;
+      (function olha(){
+        if(feito)return;
+        if(Date.now()-t0>15000)return fim();
+        if(pronta&&emVoo===0&&Date.now()-Math.max(ultimo,t0)>=600)return fim();
+        setTimeout(olha,100);
+      })();
     },0);
   };
 })();
