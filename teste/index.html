@@ -3619,6 +3619,41 @@ const nativoNotif = () => {
  }
 };
 
+const TRAVA_MIN = 5;
+
+const TRAVA_SEM_APK = "O bloqueio por digital precisa do app novo (versão 1.2 ou mais recente): baixe o InvestTrack.apk na página de Releases e instale por cima — os dados ficam.";
+
+const TRAVA_SEM_BLOQ = "O Android não tem digital nem bloqueio de tela (PIN, senha ou desenho) cadastrado. Cadastre em Configurações do Android › Segurança e volte aqui.";
+
+const TRAVA_CONFERINDO = {
+ carregando: true
+};
+
+const nativoTrava = () => {
+ try {
+  const c = typeof window !== "undefined" && window.Capacitor;
+  return c && c.isNativePlatform && c.isNativePlatform() && c.Plugins && c.Plugins.Trava || null;
+ } catch (e) {
+  return null;
+ }
+};
+
+const travaLe = s => ({
+ disponivel: !!(s && s.disponivel),
+ ligada: !!(s && s.ligada),
+ motivo: String(s && s.motivo || "")
+});
+
+function travaStatus() {
+ const T = nativoTrava();
+ if (!T) return Promise.resolve({
+  semApk: true
+ });
+ return Promise.resolve().then(() => T.status()).then(travaLe, e => ({
+  erro: String(e && e.message || e)
+ }));
+}
+
 const notifHora = cfg => {
  const m = /^(\d{2}):(\d{2})$/.exec(String((cfg || {}).hora || ""));
  const h = m ? +m[1] : 9, mi = m ? +m[2] : 0;
@@ -5696,7 +5731,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v70.93";
+const APP_VER = "v70.94";
 
 const APP_BUILD = temDados => TEM_SEED_EMBUTIDO() ? "com SEED" : temDados ? "" : "sem dados";
 
@@ -21022,6 +21057,8 @@ function ConfigPage({state: state, dispatch: dispatch}) {
  })}
       aberto=${!!sec.dt} onToggle=${abre("dt")}/>
 
+        ${ehNativo() ? html`<${TravaBox} aberto=${!!sec.trava} onToggle=${abre("trava")}/>` : null}
+
         ${ehNativo() ? html`<${NotifBox} state=${state} dispatch=${dispatch} aberto=${!!sec.notif} onToggle=${abre("notif")}/>` : null}
 
         <${BackupBox} state=${state} dispatch=${dispatch} aberto=${!!sec.bkp} onToggle=${abre("bkp")}/>
@@ -21092,6 +21129,60 @@ function NotifBox({state: state, dispatch: dispatch, aberto: aberto, onToggle: o
         <p className="text-xs font-bold text-slate-500 pt-1">Próximos avisos</p>
         ${prox.length ? html`<ul className="text-[11px] text-slate-500 space-y-0.5">${prox.map((x, i) => html`<li key=${i}><b>${fDiaBR(x.data)}</b>${" · "}${x.titulo}</li>`)}</ul>` : html`<p className="text-[11px] text-slate-400">Nenhum aviso agendado no momento.</p>`}
         <button type="button" onClick=${testa} className=${B}>🔔 Enviar aviso de teste</button>
+        ${msg ? html`<p className=${"text-[11px] leading-relaxed " + (msg.c === "ok" ? "text-emerald-600" : "text-rose-500")}>${msg.t}</p>` : null}
+      </div>`)}
+  </${Card}>`;
+}
+
+function TravaBox({aberto: aberto, onToggle: onToggle}) {
+ const T = nativoTrava();
+ const [st, setSt] = useState(TRAVA_CONFERINDO);
+ const [msg, setMsg] = useState(null);
+ useEffect(() => {
+  if (!aberto) return;
+  let vivo = true;
+  travaStatus().then(s => {
+   if (vivo) setSt(s);
+  });
+  return () => {
+   vivo = false;
+  };
+ }, [ aberto ]);
+ const liga = v => {
+  setMsg(null);
+  if (!T) return;
+  Promise.resolve().then(() => T.ligar({
+   ligada: v
+  })).then(s => {
+   setSt(travaLe(s));
+   setMsg({
+    c: "ok",
+    t: v ? "Bloqueio ligado — vale a partir da próxima vez que o app abrir ou voltar." : "Bloqueio desligado."
+   });
+  }, e => setMsg({
+   c: "err",
+   t: String(e && e.message || e)
+  }));
+ };
+ const bloqueia = () => {
+  setMsg(null);
+  Promise.resolve().then(() => T.bloquear()).catch(e => setMsg({
+   c: "err",
+   t: String(e && e.message || e)
+  }));
+ };
+ const B = "w-full border rounded-xl px-2 py-2.5 text-xs font-semibold border-slate-200 text-slate-600 hover:bg-slate-50";
+ return html`<${Card} className="p-5 space-y-3">
+    <h3 className="font-bold text-slate-700 flex items-center gap-2 cursor-pointer select-none" onClick=${onToggle}>
+      <span className="w-7 h-7 bg-slate-100 rounded-lg flex items-center justify-center text-sm">🔒</span>
+      Bloqueio por digital
+      <span className="ml-auto text-xs text-slate-400 font-normal flex-shrink-0"> ${aberto ? "▼" : "▶"}</span>
+    </h3>
+    ${aberto && (!T || st.semApk ? html`<p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">${TRAVA_SEM_APK}</p>` : st.carregando ? html`<p className="text-[11px] text-slate-400">Conferindo o bloqueio do aparelho…</p>` : st.erro ? html`<p className="text-[11px] text-rose-500 leading-relaxed">${st.erro}</p>` : html`<div className="space-y-3">
+        <p className="text-[11px] text-slate-400 leading-relaxed">Pede a digital — ou o PIN, a senha ou o desenho do celular — ao abrir o app e quando ele volta depois de ${TRAVA_MIN} minutos ou mais fora. Só tranca a tela: os dados no aparelho não ficam criptografados por isso. A escolha é deste aparelho e deste app; não vai no backup.</p>
+        ${st.disponivel ? null : html`<p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">${st.motivo || TRAVA_SEM_BLOQ}</p>`}
+        <${Chave} on=${st.ligada && st.disponivel} rot="Pedir a digital" sub=${"ao abrir o app e depois de " + TRAVA_MIN + " minutos fora"} onChange=${liga}/>
+        ${st.ligada && st.disponivel ? html`<button type="button" onClick=${bloqueia} className=${B}>🔒 Bloquear agora (para testar)</button>` : null}
         ${msg ? html`<p className=${"text-[11px] leading-relaxed " + (msg.c === "ok" ? "text-emerald-600" : "text-rose-500")}>${msg.t}</p>` : null}
       </div>`)}
   </${Card}>`;
