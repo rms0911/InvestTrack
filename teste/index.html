@@ -3865,6 +3865,31 @@ const nativoNotif = () => {
  }
 };
 
+try {
+ if (typeof window !== "undefined") window.__itAvisosWindows = 1;
+} catch (e) {}
+
+const AVISOS_AQUI_K = "it_avisos_aqui" + GAVETA_SUF;
+
+function avisosAqui() {
+ try {
+  const v = localStorage.getItem(AVISOS_AQUI_K);
+  if (v === "1") return true;
+  if (v === "0") return false;
+ } catch (e) {}
+ return !ehWindows();
+}
+
+function avisosAquiGuarda(v) {
+ try {
+  localStorage.setItem(AVISOS_AQUI_K, v ? "1" : "0");
+ } catch (e) {}
+}
+
+const NOTIF_BLOQ_WIN = "O Windows está bloqueando os avisos do InvestTrack. Libere em Configurações do Windows › Sistema › Notificações › InvestTrack.";
+
+const notifBloq = () => ehWindows() ? NOTIF_BLOQ_WIN : NOTIF_BLOQ;
+
 const TRAVA_MIN = 5;
 
 const TRAVA_SEM_APK = "O bloqueio por digital precisa do app novo (versão 1.2 ou mais recente): baixe o InvestTrack.apk na página de Releases e instale por cima — os dados ficam.";
@@ -3883,6 +3908,12 @@ const nativoTrava = () => {
   return null;
  }
 };
+
+const TRAVA_SEM_BLOQ_WIN = "O Windows Hello não está configurado neste computador — o app abre normalmente, sem bloqueio. Configure em Configurações do Windows › Contas › Opções de entrada (rosto, digital ou PIN) e volte aqui.";
+
+const travaSemBloq = () => ehWindows() ? TRAVA_SEM_BLOQ_WIN : TRAVA_SEM_BLOQ;
+
+const travaNome = () => ehWindows() ? "Windows Hello" : "digital";
 
 const travaLe = s => ({
  disponivel: !!(s && s.disponivel),
@@ -4097,8 +4128,9 @@ function notifSincroniza(st, forcar) {
   notifPend = st;
   return notifEmCurso;
  }
- const ag = notifAgenda(st, hojeISO(), Date.now());
- const cfg = notifCfg(st), algum = NOTIF_TIPOS.some(([k]) => !!cfg[k]);
+ const aqui = avisosAqui();
+ const ag = aqui ? notifAgenda(st, hojeISO(), Date.now()) : [];
+ const cfg = notifCfg(st), algum = aqui && NOTIF_TIPOS.some(([k]) => !!cfg[k]);
  const sig = hashTexto(JSON.stringify(ag) + "|" + algum);
  if (!forcar && sig === notifUlt) return Promise.resolve({
   pulou: "igual",
@@ -4171,7 +4203,7 @@ function notifTesta(st) {
  const N = nativoNotif();
  if (!N) return Promise.reject(new Error(NOTIF_SEM_APK));
  return notifPrepara(N).then(() => notifPermissao(N, true)).then(p => {
-  if (p !== "granted") throw new Error(NOTIF_BLOQ);
+  if (p !== "granted") throw new Error(notifBloq());
   const prox = notifAgenda(st, hojeISO(), Date.now())[0];
   const corpo = prox ? "Próximo aviso: " + fDiaBR(prox.data) + " às " + notifHoraTxt(notifCfg(st)) + " — " + prox.titulo : "Nenhum aviso agendado no momento.";
   return N.schedule({
@@ -5977,7 +6009,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v70.95";
+const APP_VER = "v70.96";
 
 const APP_BUILD = temDados => TEM_SEED_EMBUTIDO() ? "com SEED" : temDados ? "" : "sem dados";
 
@@ -21317,6 +21349,13 @@ function NotifBox({state: state, dispatch: dispatch, aberto: aberto, onToggle: o
  const N = nativoNotif(), cfg = notifCfg(state);
  const [perm, setPerm] = useState("");
  const [msg, setMsg] = useState(null);
+ const [aqui, setAqui] = useState(avisosAqui);
+ const win = ehWindows();
+ const mudaAqui = v => {
+  avisosAquiGuarda(v);
+  setAqui(v);
+  notifSincroniza(state, true).catch(() => {});
+ };
  useEffect(() => {
   if (!N || !aberto) return;
   let vivo = true;
@@ -21331,7 +21370,7 @@ function NotifBox({state: state, dispatch: dispatch, aberto: aberto, onToggle: o
   type: "SET_NOTIFCFG",
   p: p
  });
- const prox = aberto && N ? notifAgenda(state, hojeISO(), Date.now()).slice(0, 6) : [];
+ const prox = aberto && N && aqui ? notifAgenda(state, hojeISO(), Date.now()).slice(0, 6) : [];
  const Y = +hojeISO().slice(0, 4), declarou = +cfg.irpfFeito >= Y;
  const testa = () => {
   setMsg(null);
@@ -21339,7 +21378,7 @@ function NotifBox({state: state, dispatch: dispatch, aberto: aberto, onToggle: o
    setPerm("granted");
    setMsg({
     c: "ok",
-    t: "Aviso de teste a caminho — confira a barra de notificações em alguns segundos."
+    t: win ? "Aviso de teste a caminho — aparece no canto da tela em alguns segundos (até 15 s)." : "Aviso de teste a caminho — confira a barra de notificações em alguns segundos."
    });
   }, e => setMsg({
    c: "err",
@@ -21354,8 +21393,9 @@ function NotifBox({state: state, dispatch: dispatch, aberto: aberto, onToggle: o
       <span className="ml-auto text-xs text-slate-400 font-normal flex-shrink-0"> ${aberto ? "▼" : "▶"}</span>
     </h3>
     ${aberto && (!N ? html`<p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">${NOTIF_SEM_APK}</p>` : html`<div className="space-y-3">
-        <p className="text-[11px] text-slate-400 leading-relaxed">Os avisos são agendados a partir do que está lançado, sempre que o app é aberto ou alterado, e o Android os mostra na hora marcada mesmo com o app fechado. Nada é buscado na internet em segundo plano.</p>
-        ${perm && perm !== "granted" ? html`<p className="text-[11px] text-rose-500 leading-relaxed">${NOTIF_BLOQ}</p>` : null}
+        <p className="text-[11px] text-slate-400 leading-relaxed">${win ? "No Windows os avisos aparecem com o app aberto, na hora marcada. Os que vencerem com o app fechado aparecem quando você abrir (até 7 dias depois). Nada é buscado na internet em segundo plano." : "Os avisos são agendados a partir do que está lançado, sempre que o app é aberto ou alterado, e o Android os mostra na hora marcada mesmo com o app fechado. Nada é buscado na internet em segundo plano."}</p>
+        <${Chave} on=${aqui} rot="Avisar neste aparelho" sub="Vale só para este aparelho (não vai no backup nem no arquivo único). Use para o mesmo aviso não chegar no celular e no PC. A falha do backup automático avisa pela chave dela." onChange=${mudaAqui}/>
+        ${perm && perm !== "granted" ? html`<p className="text-[11px] text-rose-500 leading-relaxed">${notifBloq()}</p>` : null}
         <div className="flex items-center gap-2 text-xs">
           <span className="text-slate-500 font-semibold">Horário dos avisos</span>
           <input type="time" value=${notifHoraTxt(cfg)} className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
@@ -21373,7 +21413,7 @@ function NotifBox({state: state, dispatch: dispatch, aberto: aberto, onToggle: o
   irpfFeito: 0
  })}>Voltar a lembrar</button></p>` : null}
         <p className="text-xs font-bold text-slate-500 pt-1">Próximos avisos</p>
-        ${prox.length ? html`<ul className="text-[11px] text-slate-500 space-y-0.5">${prox.map((x, i) => html`<li key=${i}><b>${fDiaBR(x.data)}</b>${" · "}${x.titulo}</li>`)}</ul>` : html`<p className="text-[11px] text-slate-400">Nenhum aviso agendado no momento.</p>`}
+        ${prox.length ? html`<ul className="text-[11px] text-slate-500 space-y-0.5">${prox.map((x, i) => html`<li key=${i}><b>${fDiaBR(x.data)}</b>${" · "}${x.titulo}</li>`)}</ul>` : html`<p className="text-[11px] text-slate-400">${aqui ? "Nenhum aviso agendado no momento." : 'Este aparelho não avisa (a chave "Avisar neste aparelho" está desligada).'}</p>`}
         <button type="button" onClick=${testa} className=${B}>🔔 Enviar aviso de teste</button>
         ${msg ? html`<p className=${"text-[11px] leading-relaxed " + (msg.c === "ok" ? "text-emerald-600" : "text-rose-500")}>${msg.t}</p>` : null}
       </div>`)}
@@ -21421,13 +21461,13 @@ function TravaBox({aberto: aberto, onToggle: onToggle}) {
  return html`<${Card} className="p-5 space-y-3">
     <h3 className="font-bold text-slate-700 flex items-center gap-2 cursor-pointer select-none" onClick=${onToggle}>
       <span className="w-7 h-7 bg-slate-100 rounded-lg flex items-center justify-center text-sm">🔒</span>
-      Bloqueio por digital
+      Bloqueio por ${travaNome()}
       <span className="ml-auto text-xs text-slate-400 font-normal flex-shrink-0"> ${aberto ? "▼" : "▶"}</span>
     </h3>
     ${aberto && (!T || st.semApk ? html`<p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">${TRAVA_SEM_APK}</p>` : st.carregando ? html`<p className="text-[11px] text-slate-400">Conferindo o bloqueio do aparelho…</p>` : st.erro ? html`<p className="text-[11px] text-rose-500 leading-relaxed">${st.erro}</p>` : html`<div className="space-y-3">
-        <p className="text-[11px] text-slate-400 leading-relaxed">Pede a digital — ou o PIN, a senha ou o desenho do celular — ao abrir o app e quando ele volta depois de ${TRAVA_MIN} minutos ou mais fora. Só tranca a tela: os dados no aparelho não ficam criptografados por isso. A escolha é deste aparelho e deste app; não vai no backup.</p>
-        ${st.disponivel ? null : html`<p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">${st.motivo || TRAVA_SEM_BLOQ}</p>`}
-        <${Chave} on=${st.ligada && st.disponivel} rot="Pedir a digital" sub=${"ao abrir o app e depois de " + TRAVA_MIN + " minutos fora"} onChange=${liga}/>
+        <p className="text-[11px] text-slate-400 leading-relaxed">${ehWindows() ? "Pede o Windows Hello — rosto, digital ou o PIN do Windows — ao abrir o app e quando ele volta depois de " + TRAVA_MIN + " minutos ou mais minimizado ou atrás de outra janela. Só tranca a tela: os dados no computador não ficam criptografados por isso. A escolha é deste computador; não vai no backup." : "Pede a digital — ou o PIN, a senha ou o desenho do celular — ao abrir o app e quando ele volta depois de " + TRAVA_MIN + " minutos ou mais fora. Só tranca a tela: os dados no aparelho não ficam criptografados por isso. A escolha é deste aparelho e deste app; não vai no backup."}</p>
+        ${st.disponivel ? null : html`<p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">${st.motivo || travaSemBloq()}</p>`}
+        <${Chave} on=${st.ligada && st.disponivel} rot=${"Pedir " + (ehWindows() ? "o Windows Hello" : "a digital")} sub=${"ao abrir o app e depois de " + TRAVA_MIN + " minutos fora"} onChange=${liga}/>
         ${st.ligada && st.disponivel ? html`<button type="button" onClick=${bloqueia} className=${B}>🔒 Bloquear agora (para testar)</button>` : null}
         ${msg ? html`<p className=${"text-[11px] leading-relaxed " + (msg.c === "ok" ? "text-emerald-600" : "text-rose-500")}>${msg.t}</p>` : null}
       </div>`)}
