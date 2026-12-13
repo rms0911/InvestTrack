@@ -1,6 +1,6 @@
 [package]
 name = "investtrack"
-version = "1.1.0"
+version = "1.1.1"
 description = "InvestTrack — app do Windows (CLAUDE.md §97)"
 edition = "2021"
 
