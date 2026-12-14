@@ -6035,7 +6035,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v70.99 STABLE";
+const APP_VER = "v70.100";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -13017,6 +13017,36 @@ function montaPieView(itens, eixoId, caminhoPedido) {
  };
 }
 
+const EIXO_MES_INTERVALO = "equidistantPreserveStart";
+
+function gapMes(expandido) {
+ return expandido ? 8 : 6;
+}
+
+function recuoMes(expandido) {
+ const r = expandido ? 20 : 16;
+ return {
+  left: r,
+  right: r
+ };
+}
+
+const PIE_GIRA_MS = 800;
+
+function movReduzido() {
+ try {
+  return typeof matchMedia === "function" && !!matchMedia("(prefers-reduced-motion: reduce)").matches;
+ } catch (e) {
+  return false;
+ }
+}
+
+function pieGiroAng(t) {
+ if (!(t > 0)) return 0;
+ if (t >= 1) return 360;
+ return 360 * (1 - Math.pow(1 - t, 3));
+}
+
 function chaveDonut(eixoId, caminho, seq) {
  return eixoId + "|" + JSON.stringify(caminho || []) + "|" + seq;
 }
@@ -13406,6 +13436,37 @@ function Dashboard({state: state}) {
  const pieDonutRef = useRef(null);
  const pieTocou = useRef(false);
  const [pieTipSeq, setPieTipSeq] = useState(0);
+ const pieVis = pieEixo + "|" + JSON.stringify(pieView.caminho);
+ const [pieGiro, setPieGiro] = useState({
+  vis: null,
+  a: 360
+ });
+ const pieAng = pieGiro.vis === pieVis ? pieGiro.a : movReduzido() ? 360 : 0;
+ useEffect(() => {
+  if (movReduzido() || typeof requestAnimationFrame !== "function") {
+   setPieGiro({
+    vis: pieVis,
+    a: 360
+   });
+   return;
+  }
+  let id = 0, t0 = 0, vivo = true;
+  const passo = ts => {
+   if (!vivo) return;
+   if (!t0) t0 = ts;
+   const a = pieGiroAng((ts - t0) / PIE_GIRA_MS);
+   setPieGiro({
+    vis: pieVis,
+    a: a
+   });
+   if (a < 360) id = requestAnimationFrame(passo);
+  };
+  id = requestAnimationFrame(passo);
+  return () => {
+   vivo = false;
+   if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
+  };
+ }, [ pieVis ]);
  useEffect(() => {
   if (typeof document === "undefined") return;
   const ouve = e => {
@@ -13791,7 +13852,7 @@ function Dashboard({state: state}) {
             <${XAxis} dataKey="mes" tick=${{
   fontSize: expEvo ? 11 : 9,
   fill: "#94a3b8"
- }} axisLine=${false} tickLine=${false} interval=${"preserveStartEnd"} minTickGap=${expEvo ? 12 : 24}/>
+ }} axisLine=${false} tickLine=${false} interval=${EIXO_MES_INTERVALO} minTickGap=${gapMes(expEvo)} padding=${recuoMes(expEvo)}/>
             <${YAxis} domain=${escEvo.domain} ticks=${escEvo.ticks} interval=${0} tick=${{
   fontSize: expEvo ? 11 : 9,
   fill: "#94a3b8"
@@ -13843,8 +13904,9 @@ function Dashboard({state: state}) {
   left: 0
  }}>
                 <${Pie} data=${pieView.data} dataKey="value" nameKey="name" cx="50%" cy="50%"
-                  outerRadius=${pieR} innerRadius=${pieRInt} paddingAngle=${pieView.data.length > 1 ? 2 : 0}
-                  isAnimationActive=${false} label=${rotFatia} labelLine=${false}
+                  outerRadius=${pieR} innerRadius=${pieRInt} paddingAngle=${pieView.data.length > 1 ? 2 * pieAng / 360 : 0}
+                  startAngle=${0} endAngle=${pieAng}
+                  isAnimationActive=${false} label=${pieAng >= 360 ? rotFatia : false} labelLine=${false}
                   onClick=${(o, i) => {
   if (!pieView.desce) return;
   const k = typeof i === "number" && pieView.data[i] && pieView.data[i].key || o && o.payload && (o.payload.key || o.payload.payload && o.payload.payload.key);
@@ -13985,7 +14047,7 @@ function Dashboard({state: state}) {
             <${XAxis} dataKey="mes" tick=${{
   fontSize: expDiv ? 11 : 9,
   fill: "#94a3b8"
- }} axisLine=${false} tickLine=${false} interval=${"preserveStartEnd"} minTickGap=${expDiv ? 12 : 24}/>
+ }} axisLine=${false} tickLine=${false} interval=${EIXO_MES_INTERVALO} minTickGap=${gapMes(expDiv)}/>
                         <${YAxis} yAxisId="left" orientation="left" domain=${escDivAcum.domain} ticks=${escDivAcum.ticks} interval=${0}
               tick=${{
   fontSize: expDiv ? 11 : 9,
