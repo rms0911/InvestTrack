@@ -6065,7 +6065,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.5.0";
+const APP_VER = "v2.5.1";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -19713,17 +19713,17 @@ function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativo
         className="text-slate-300 hover:text-red-500 font-bold px-1">✕</button>
       <div className="w-full flex items-center gap-4 flex-wrap pt-1 border-t border-slate-50">
         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Ajuste automático do limite</span>
-        ${caixa("cls", "Ajustar na classe", podeCls, podeCls ? "O limite de " + x.ticker + " sai dos ativos da classe escolhida em “cede” (que estão na carteira), proporcional ao limite de cada um" : "Não há ativo na carteira para descontar")}
+        ${caixa("cls", "Ajustar na classe", podeCls, podeCls ? "O limite de " + x.ticker + " sai dos ativos da classe escolhida em “ajustar” (que estão na carteira), proporcional ao limite de cada um" : "Não há ativo na carteira para descontar")}
         ${x.adj === "cls" && html`<label className="flex items-center gap-1 whitespace-nowrap text-slate-500"
-          title="Qual classe cede o limite do novo ativo — a própria (se houver na carteira) ou outra">cede:
+          title="Qual classe ajusta (cede) o limite do novo ativo — a própria (se houver na carteira) ou outra">ajustar:
           <select className="border border-slate-200 rounded-lg px-1.5 py-0.5 text-[11px] bg-slate-50" value=${de}
             onChange=${e => onAdjDe && onAdjDe(x.id, e.target.value === x.type ? "" : e.target.value)}>
             ${!de && html`<option value="">— escolha —</option>`}
             ${clsCom.map(k => html`<option key=${k} value=${k}>${AT[k].label}${k === x.type ? " (a mesma)" : ""}</option>`)}
           </select></label>`}
         ${caixa("cart", "Ajustar na carteira", true, "O limite de " + x.ticker + " sai de todos os ativos da carteira, proporcional ao limite de cada um")}
-        ${(excede || {})[x.id] && html`<span className="text-[10px] font-bold text-red-600">${x.adj === "cls" && !de ? "⚠ escolha em “cede” de qual classe sai o limite" : "⚠ o limite pedido passa do que há para descontar — ajuste parcial"}</span>`}
-        ${qd && html`<div className="w-full text-[10px] font-bold text-red-600 leading-snug">⚠ Cai mais da metade: ${qd.map(q => q.ticker + " " + fPctAbs(q.de) + " → " + fPctAbs(q.para)).join(" · ")}. Sugestão: ${x.adj === "cls" ? "escolha outra classe em “cede”, " : ""}use a outra opção ou ajuste os limites à mão (desmarque a caixa).</div>`}
+        ${(excede || {})[x.id] && html`<span className="text-[10px] font-bold text-red-600">${x.adj === "cls" && !de ? "⚠ escolha em “ajustar” de qual classe sai o limite" : "⚠ o limite pedido passa do que há para descontar — ajuste parcial"}</span>`}
+        ${qd && html`<div className="w-full text-[10px] font-bold text-red-600 leading-snug">⚠ Cai mais da metade: ${qd.map(q => q.ticker + " " + fPctAbs(q.de) + " → " + fPctAbs(q.para)).join(" · ")}. Sugestão: ${x.adj === "cls" ? "escolha outra classe em “ajustar”, " : ""}use a outra opção ou ajuste os limites à mão (desmarque a caixa).</div>`}
       </div>
     </div>`;
  });
