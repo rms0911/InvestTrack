@@ -6065,7 +6065,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.4.0";
+const APP_VER = "v2.5.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -19458,7 +19458,7 @@ const SIM_FAIXA_PX = 4;
 
 const SIM_CLASSES = CLASSES_ELAST;
 
-const simTicker = t => String(t == null ? "" : t).replace(/\s+/g, "").toUpperCase();
+const simTicker = t => String(t == null ? "" : t).replace(/\s+/g, " ").trim().toUpperCase();
 
 const simFmtQ = (tk, q) => tk === "CRIPTO" ? fNum8(q) : tk === "RENDA_FIXA" ? fNum2(q) : fNum(q);
 
@@ -19489,12 +19489,15 @@ function simNovosComoAtivos(novos, sims) {
   limRisco: 0,
   _novo: true,
   _liq: !!n.liq,
-  _adj: n.adj === "cls" || n.adj === "cart" ? n.adj : ""
+  _adj: n.adj === "cls" || n.adj === "cart" ? n.adj : "",
+  _adjDe: SIM_CLASSES.indexOf(n.adjDe) >= 0 ? n.adjDe : ""
  }));
 }
 
+const SIM_QUEDA_MAX = .5;
+
 function simDescontos(reais, novos, lims) {
- const base = a => simLimEf(lims, a), d = {}, excede = {};
+ const base = a => simLimEf(lims, a), d = {}, excede = {}, queda = {};
  const somaCls = {};
  let somaTot = 0;
  (reais || []).forEach(a => {
@@ -19502,31 +19505,44 @@ function simDescontos(reais, novos, lims) {
   somaCls[a.type] = (somaCls[a.type] || 0) + b;
   somaTot += b;
  });
+ const ativo = n => !!n && (n._adj === "cls" || n._adj === "cart") && naoNeg((lims || {})[n.id]) > 0;
+ const cede = n => n._adj === "cls" ? n._adjDe || n.type : "";
+ const noEscopo = (n, a) => n._adj === "cart" || a.type === cede(n);
  const pedeCls = {};
  let pedeTot = 0;
  (novos || []).forEach(n => {
-  const L = naoNeg((lims || {})[n.id]);
-  if (!(L > 0) || !n || n._adj !== "cls" && n._adj !== "cart") return;
-  const doCls = n._adj === "cls", S = doCls ? somaCls[n.type] || 0 : somaTot;
-  if (doCls) pedeCls[n.type] = (pedeCls[n.type] || 0) + L; else pedeTot += L;
+  if (!ativo(n)) return;
+  const L = naoNeg(lims[n.id]), k = cede(n), S = k ? somaCls[k] || 0 : somaTot;
+  if (k) pedeCls[k] = (pedeCls[k] || 0) + L; else pedeTot += L;
   if (!(S > 0)) return;
-  (reais || []).filter(a => !doCls || a.type === n.type).forEach(a => {
+  (reais || []).filter(a => noEscopo(n, a)).forEach(a => {
    d[a.id] = (d[a.id] || 0) + L * base(a) / S;
   });
  });
  (novos || []).forEach(n => {
-  if (!n) return;
-  if (n._adj === "cls" && (pedeCls[n.type] || 0) > (somaCls[n.type] || 0) + 1e-12) excede[n.id] = true;
-  if (n._adj === "cart" && pedeTot > somaTot + 1e-12) excede[n.id] = true;
+  if (!ativo(n)) return;
+  const k = cede(n);
+  if (k && (pedeCls[k] || 0) > (somaCls[k] || 0) + 1e-12) excede[n.id] = true;
+  if (!k && pedeTot > somaTot + 1e-12) excede[n.id] = true;
  });
  (reais || []).forEach(a => {
   if ((d[a.id] || 0) > base(a) + 1e-12) (novos || []).forEach(n => {
-   if (n && (n._adj === "cart" || n._adj === "cls" && n.type === a.type) && naoNeg((lims || {})[n.id]) > 0) excede[n.id] = true;
+   if (ativo(n) && noEscopo(n, a)) excede[n.id] = true;
   });
+ });
+ (novos || []).forEach(n => {
+  if (!ativo(n)) return;
+  const l = (reais || []).filter(a => noEscopo(n, a) && base(a) > 0 && Math.max(0, base(a) - (d[a.id] || 0)) < SIM_QUEDA_MAX * base(a) - 1e-12).map(a => ({
+   ticker: a.ticker,
+   de: base(a),
+   para: Math.max(0, base(a) - (d[a.id] || 0))
+  }));
+  if (l.length) queda[n.id] = l;
  });
  return {
   d: d,
-  excede: excede
+  excede: excede,
+  queda: queda
  };
 }
 
@@ -19614,7 +19630,7 @@ function simAlteracoes(todos, sims, lims, pads, usdAlt, desc) {
  };
 }
 
-function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativosSim: ativosSim, todosAtivos: todosAtivos, aberto: aberto, onToggle: onToggle, onAdd: onAdd, onRemove: onRemove, onRemoveAll: onRemoveAll, onAdj: onAdj, excede: excede}) {
+function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativosSim: ativosSim, todosAtivos: todosAtivos, aberto: aberto, onToggle: onToggle, onAdd: onAdd, onRemove: onRemove, onRemoveAll: onRemoveAll, onAdj: onAdj, onAdjDe: onAdjDe, excede: excede, queda: queda}) {
  const [f, setF] = useState({
   cls: "",
   tk: "",
@@ -19633,6 +19649,8 @@ function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativo
  const qN = naoNeg(numBR(f.qty)), pN = naoNeg(numBR(f.px));
  const tot = qN * pN, totBRL = tot * ((rSim || {})[cur] || 1);
  const temCls = k => (ativosSim || []).some(a => a && a.type === k);
+ const clsCom = SIM_CLASSES.filter(temCls);
+ const msgV = msg && msg.t === "ok" && !n ? null : msg;
  const add = () => {
   const r = simNovoValida(f, ativosSim, lista, todosAtivos);
   if (r.erro) {
@@ -19671,7 +19689,9 @@ function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativo
    cur: "BRL"
   };
   const l = (limSim || {})[x.id];
-  const podeCls = temCls(x.type);
+  const podeCls = clsCom.length > 0;
+  const de = x.adjDe && clsCom.indexOf(x.adjDe) >= 0 ? x.adjDe : clsCom.indexOf(x.type) >= 0 ? x.type : "";
+  const qd = (queda || {})[x.id];
   const caixa = (v, rot, pode, dica) => html`<label key=${v} title=${dica}
       className=${"flex items-center gap-1 whitespace-nowrap " + (pode ? "cursor-pointer text-slate-600" : "text-slate-300")}>
       <input type="checkbox" checked=${x.adj === v} disabled=${!pode} style=${{
@@ -19686,13 +19706,24 @@ function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativo
       <span className="text-slate-400">${Tn.label}${temCls(x.type) ? "" : " · classe nova"}${x.liq ? " · liquidado" : ""}</span>
       <span className="text-slate-500 tabular-nums ml-auto">${simFmtQ(x.type, q)} × ${fCur(p, Tn.cur)} = <b>${fCur(q * p, Tn.cur)}</b></span>
       <span className="text-slate-400 tabular-nums">${naoNeg(l) > 0 ? "limite " + fPctAbs(naoNeg(l)) : "sem limite"}</span>
-      <button type="button" title=${"Tirar " + x.ticker + " da simulação"} onClick=${() => onRemove(x.id)}
+      <button type="button" title=${"Tirar " + x.ticker + " da simulação"} onClick=${() => {
+   setMsg(null);
+   onRemove(x.id);
+  }}
         className="text-slate-300 hover:text-red-500 font-bold px-1">✕</button>
       <div className="w-full flex items-center gap-4 flex-wrap pt-1 border-t border-slate-50">
         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Ajuste automático do limite</span>
-        ${caixa("cls", "Ajustar na classe", podeCls, podeCls ? "O limite de " + x.ticker + " sai dos ativos de " + Tn.label + " que estão na carteira, proporcional ao limite de cada um" : "Classe nova: não há ativo da carteira em " + Tn.label + " para descontar")}
+        ${caixa("cls", "Ajustar na classe", podeCls, podeCls ? "O limite de " + x.ticker + " sai dos ativos da classe escolhida em “cede” (que estão na carteira), proporcional ao limite de cada um" : "Não há ativo na carteira para descontar")}
+        ${x.adj === "cls" && html`<label className="flex items-center gap-1 whitespace-nowrap text-slate-500"
+          title="Qual classe cede o limite do novo ativo — a própria (se houver na carteira) ou outra">cede:
+          <select className="border border-slate-200 rounded-lg px-1.5 py-0.5 text-[11px] bg-slate-50" value=${de}
+            onChange=${e => onAdjDe && onAdjDe(x.id, e.target.value === x.type ? "" : e.target.value)}>
+            ${!de && html`<option value="">— escolha —</option>`}
+            ${clsCom.map(k => html`<option key=${k} value=${k}>${AT[k].label}${k === x.type ? " (a mesma)" : ""}</option>`)}
+          </select></label>`}
         ${caixa("cart", "Ajustar na carteira", true, "O limite de " + x.ticker + " sai de todos os ativos da carteira, proporcional ao limite de cada um")}
-        ${(excede || {})[x.id] && html`<span className="text-[10px] font-bold text-red-600">⚠ o limite pedido passa do que há para descontar — ajuste parcial</span>`}
+        ${(excede || {})[x.id] && html`<span className="text-[10px] font-bold text-red-600">${x.adj === "cls" && !de ? "⚠ escolha em “cede” de qual classe sai o limite" : "⚠ o limite pedido passa do que há para descontar — ajuste parcial"}</span>`}
+        ${qd && html`<div className="w-full text-[10px] font-bold text-red-600 leading-snug">⚠ Cai mais da metade: ${qd.map(q => q.ticker + " " + fPctAbs(q.de) + " → " + fPctAbs(q.para)).join(" · ")}. Sugestão: ${x.adj === "cls" ? "escolha outra classe em “cede”, " : ""}use a outra opção ou ajuste os limites à mão (desmarque a caixa).</div>`}
       </div>
     </div>`;
  });
@@ -19717,6 +19748,7 @@ function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativo
       <div className="ml-auto flex items-center gap-2 flex-shrink-0">
         ${n > 0 && html`<button onClick=${e => {
   e.stopPropagation();
+  setMsg(null);
   onRemoveAll();
  }}
           title=${"Tirar da simulação os " + n + " ativo(s) fora da carteira"}
@@ -19765,7 +19797,7 @@ function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativo
   background: COR_SIM_NOVO
  }}>+ Adicionar</button>
       </div>
-      ${msg ? html`<p className=${"text-[11px] " + (msg.t === "err" ? "text-red-500" : "text-emerald-600")}>${msg.v}</p>` : null}
+      ${msgV ? html`<p className=${"text-[11px] " + (msgV.t === "err" ? "text-red-500" : "text-emerald-600")}>${msgV.v}</p>` : null}
       <p className="text-[11px] text-slate-400 leading-relaxed">O ativo entra na classe com as mesmas colunas e barras, marcado em roxo; quantidade, preço e limite se ajustam na própria linha. Nada daqui vai para a carteira, o Painel ou o backup.</p>
       ${n > 0 ? html`<div className="space-y-1.5">${linhas}</div>` : html`<p className="text-[11px] text-slate-300">Nenhum ativo simulado fora da carteira.</p>`}
     </div>
@@ -20166,7 +20198,12 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
       onAdj=${(id, v) => setNovos(l => (Array.isArray(l) ? l : []).map(x => x.id === id ? {
   ...x,
   adj: v
- } : x))} excede=${desc.excede}/>
+ } : x))}
+      onAdjDe=${(id, k) => setNovos(l => (Array.isArray(l) ? l : []).map(x => x.id === id ? {
+  ...x,
+  adjDe: k
+ } : x))}
+      excede=${desc.excede} queda=${desc.queda}/>
 
     ${Object.entries(AT).map(([tk, T]) => {
   const grp = todos.filter(a => a.type === tk);
