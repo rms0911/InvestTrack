@@ -5005,8 +5005,40 @@ function reducer(s, a) {
    };
   }
 
+ case "REN_TICKER":
+  {
+   const at = (s.assets || []).find(x => x.id === a.id), para = tkNorm(a.para);
+   if (!at || clsEfetiva(at) !== "RENDA_FIXA" || para === at.ticker || erroRenomear(para, at, s.assets)) return s;
+   const de = at.ticker, out = {
+    ...s,
+    assets: s.assets.map(x => x.id === a.id ? {
+     ...x,
+     ticker: para
+    } : x)
+   };
+   TK_MAPAS.forEach(k => {
+    const m = s[k];
+    if (!m || typeof m !== "object" || !(de in m || para in m)) return;
+    const n = {
+     ...m
+    };
+    delete n[para];
+    delete n[de];
+    if (de in m) n[para] = m[de];
+    out[k] = n;
+   });
+   TK_LISTAS.forEach(k => {
+    if (Array.isArray(s[k]) && s[k].some(x => x && x.ticker === de)) out[k] = s[k].map(x => x && x.ticker === de ? {
+     ...x,
+     ticker: para
+    } : x);
+   });
+   return out;
+  }
+
  case "ADD_ASSET":
   {
+   if (a.p && a.p.ticker && ativoComTicker(a.p.ticker, s.assets)) return s;
    const id = novoId("a");
    const {_firstOp: _firstOp, _pais: _pais, ...rest} = a.p;
    const novo = {
@@ -6065,7 +6097,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.5.2";
+const APP_VER = "v2.6.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -11722,6 +11754,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
 
     ${tab === "irpf" ? html`<div className="space-y-3">
       <p className="text-xs text-slate-400">Informações para a Declaração de Imposto de Renda (IRPF)</p>
+      ${ehRFcod ? html`<${RenomeiaTicker} asset=${asset} ativos=${state.assets} dispatch=${dispatch} onClose=${onClose}/>` : null}
       <div className="grid grid-cols-2 gap-3">
         ${campoIrpf("Nome do Ativo", html`<input className=${INP} value=${irpfData.nome || asset.name || ""} onInput=${e => dispatch({
   type: "UPD_IRPF",
@@ -11845,6 +11878,85 @@ function notaSemSetor(rotulo, vazia, naAba) {
   </div>`;
 }
 
+const TK_MAPAS = [ "events", "provents", "posIni", "irpf", "pxHist", "manualPx", "baseHist" ];
+
+const TK_LISTAS = [ "txs", "subs", "vendasIR" ];
+
+const tkNorm = t => String(t == null ? "" : t).replace(/\s+/g, " ").trim().toUpperCase();
+
+const ativoComTicker = (tk, assets, menosId) => (assets || []).find(x => x && x.id !== menosId && tkNorm(x.ticker) === tkNorm(tk)) || null;
+
+const TK_MESES = [ "JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ" ];
+
+function tkComVenc(tk, venc, assets, menosId) {
+ const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(venc || "");
+ if (!m || !TK_MESES[+m[2] - 1]) return "";
+ const base = tkNorm(tk).replace(/ (\d{2}\/)?([A-Z]{3}|\d{2})\/\d{2}$/, ""), aa = m[1].slice(2);
+ return [ base + " " + TK_MESES[+m[2] - 1] + "/" + aa, base + " " + m[3] + "/" + m[2] + "/" + aa ].find(x => !ativoComTicker(x, assets, menosId)) || "";
+}
+
+function erroTickerRepetido(tk, tipo, rfTipo, venc, assets) {
+ const ja = ativoComTicker(tk, assets);
+ if (!ja) return "";
+ const cls = clsEfetiva(ja);
+ if (tipo === "RENDA_FIXA" && cls === "RENDA_FIXA") {
+  const ini = "Já existe um título com o ticker “" + ja.ticker + "”" + (ja.type === "EXTINTO" ? " (em Liquidados)" : "") + ".\n\n";
+  if (ja.type !== "EXTINTO" && ehTesouro(rfTipo) && ja.rfVenc === venc) return ini + "É o mesmo papel do Tesouro: abra 📋 dele › 💵 Aplicações e lance uma Aplicação.";
+  const ex = tkComVenc(tk, venc, assets);
+  return ini + "Cada título precisa de um ticker único. Mesmo título com outro vencimento: acrescente o vencimento." + (ex ? "\nEx.: " + ex : "") + (ja.type !== "EXTINTO" ? "\n\nMesma taxa e mesmo vencimento? É aporte: abra 📋 do título › 💵 Aplicações." : "");
+ }
+ const onde = (AT[cls] || {}).label || cls;
+ return ja.type === "EXTINTO" ? ja.ticker + " já existe em Liquidados (" + onde + ").\n\nPara voltar a ter o ativo, abra 📋 dele em Liquidados, destrave no cadeado e toque em Reverter liquidação." : ja.ticker + " já está na carteira, em " + onde + ".\n\nCada ativo precisa de um ticker único. Para lançar mais uma compra, abra 📋 dele.";
+}
+
+function erroRenomear(para, asset, assets) {
+ const n = tkNorm(para);
+ if (!n) return "Informe o ticker novo.";
+ if (n === tkNorm(asset.ticker)) return "O ticker novo é igual ao atual.";
+ if (ativoComTicker(asset.ticker, assets, asset.id)) return "Há outro ativo com este mesmo ticker, e os lançamentos dos dois estão juntos. Não dá para renomear.";
+ const ja = ativoComTicker(n, assets, asset.id);
+ return ja ? "Já existe um ativo com o ticker “" + ja.ticker + "”. Cada ativo precisa de um ticker único." : "";
+}
+
+function RenomeiaTicker({asset: asset, ativos: ativos, dispatch: dispatch, onClose: onClose}) {
+ const [novo, setNovo] = useState(null);
+ const [erro, setErro] = useState("");
+ const abre = () => {
+  setErro("");
+  setNovo(tkComVenc(asset.ticker, asset.rfVenc, ativos, asset.id) || asset.ticker);
+ };
+ const grava = () => {
+  const e = erroRenomear(novo, asset, ativos);
+  if (e) {
+   setErro(e);
+   return;
+  }
+  if (!window.confirm("Renomear “" + asset.ticker + "” para “" + tkNorm(novo) + "”?\n\nAplicações, resgates e dados do IRPF vão junto. Nenhum valor muda.")) return;
+  dispatch({
+   type: "REN_TICKER",
+   id: asset.id,
+   para: novo
+  });
+  onClose();
+ };
+ if (novo === null) return html`<div className="flex items-center gap-2 px-3 py-2 rounded-xl border bg-slate-50 border-slate-200 text-[11px] text-slate-500">
+    <span className="flex-1">Ticker: <b>${asset.ticker}</b></span>
+    <button type="button" onClick=${abre} className="px-2 py-1 rounded-lg font-bold whitespace-nowrap bg-slate-700 text-white hover:bg-slate-800">✏️ Renomear ticker</button>
+  </div>`;
+ return html`<div className="px-3 py-2 rounded-xl border bg-slate-50 border-slate-200 text-[11px] text-slate-500 space-y-2">
+    <p>Ticker atual: <b>${asset.ticker}</b></p>
+    <input className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 bg-slate-50" value=${novo} onInput=${e => {
+  setErro("");
+  setNovo(e.target.value.toUpperCase());
+ }}/>
+    ${erro ? html`<p className="text-red-500 font-bold">${erro}</p>` : null}
+    <div className="flex items-center gap-2">
+      <button type="button" onClick=${grava} className="px-2 py-1 rounded-lg font-bold whitespace-nowrap bg-slate-700 text-white hover:bg-slate-800">Gravar</button>
+      <button type="button" onClick=${() => setNovo(null)} className="px-2 py-1 rounded-lg font-bold whitespace-nowrap bg-white border border-slate-200 text-slate-500">Cancelar</button>
+    </div>
+  </div>`;
+}
+
 function avisoNovoRF(onOk, cor) {
  const naoTesouro = RF_TIPOS.filter(t => !/^Tesouro/.test(t)).join(", ");
  return html`<div className="space-y-3 text-xs text-slate-600 leading-relaxed">
@@ -11858,6 +11970,10 @@ function avisoNovoRF(onOk, cor) {
       <p><b>Mesma taxa e vencimento</b> → aporte no título existente.</p>
       <p><b>Taxa ou vencimento diferente</b> → outro contrato: cadastre um título novo.</p>
     </div>
+    <div className="flex items-start gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 leading-relaxed">
+      <span className="flex-shrink-0">⚠️</span>
+      <span>Cada título precisa de um <b>ticker único</b>. Mesmo CDB com outro vencimento: acrescente o vencimento. Ex.: <b>CDB BTG 100% CDI DEZ/28</b> e <b>CDB BTG 100% CDI JAN/29</b>.</span>
+    </div>
     <p className="text-[11px] text-slate-400">O IR sai igual nos dois casos: cada aplicação tem o próprio prazo.</p>
     <button type="button" onClick=${onOk} className="w-full py-2 text-white rounded-xl text-sm font-semibold hover:opacity-90" style=${{
   background: cor
@@ -11865,7 +11981,7 @@ function avisoNovoRF(onOk, cor) {
   </div>`;
 }
 
-function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCancel: onCancel, hasOps: hasOps, paises: paises, classif: classif}) {
+function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCancel: onCancel, hasOps: hasOps, paises: paises, classif: classif, ativos: ativos}) {
  const [f, setF] = useState(init ? {
   ...init,
   limRisco: init.limRisco ? +(init.limRisco * 100).toFixed(2) : ""
@@ -12064,6 +12180,11 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
    alert("Informe o ticker.");
    return;
   }
+  const rep = isNew ? erroTickerRepetido(f.ticker, f.type, f.rfTipo, f.rfVenc, ativos) : "";
+  if (rep) {
+   alert(rep);
+   return;
+  }
   if (!f.name.trim()) {
    alert("Informe o nome do ativo.");
    return;
@@ -12205,7 +12326,7 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
     <div className="grid grid-cols-2 gap-3">
       <div>
         <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Ticker *</label>
-        <input className=${I} value=${f.ticker} onInput=${e => s("ticker", e.target.value.toUpperCase())} required placeholder="Ex: PETR4"/>
+        <input className=${I} value=${f.ticker} onInput=${e => s("ticker", e.target.value.toUpperCase())} required placeholder=${isRF ? "Ex: CDB BTG 100% CDI DEZ/28" : "Ex: PETR4"}/>
       </div>
       <div>
         <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Tipo *</label>
@@ -14475,7 +14596,7 @@ function AssetTable({type: assetType, state: state, dispatch: dispatch}) {
     <${Modal} open=${!!modal} onClose=${() => setModal(null)}
       title=${modal === "infoRF" ? "Novo título de " + T.label : modal === "add" ? "Adicionar " + T.label : "Editar · " + (modal?.ticker || "")}>
       ${modal === "infoRF" ? avisoNovoRF(() => setModal("add"), T.color) : null}
-      ${modal && modal !== "infoRF" && html`<${AssetForm} init=${modal === "add" ? null : modal} defType=${assetType} paises=${paisLista(state)} classif=${classifDe(state)}
+      ${modal && modal !== "infoRF" && html`<${AssetForm} init=${modal === "add" ? null : modal} defType=${assetType} paises=${paisLista(state)} classif=${classifDe(state)} ativos=${state.assets}
         onSave=${data => {
   dispatch({
    type: modal === "add" ? "ADD_ASSET" : "UPD_ASSET",
