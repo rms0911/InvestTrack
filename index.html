@@ -527,8 +527,8 @@ const AT = {
   icon: "🏢"
  },
  ETF_IR: {
-  label: "ETF Irlandês",
-  short: "ETF IR",
+  label: "Irlanda",
+  short: "Irlanda",
   color: "#10b981",
   cur: "USD",
   icon: "🇮🇪"
@@ -573,7 +573,7 @@ const AT = {
 const ORIGEM_LABEL = {
  ACAO: "Ação",
  FII: "FII",
- ETF_IR: "ETF IRL",
+ ETF_IR: "Irlanda",
  ETF_US: "EUA",
  CRIPTO: "Cripto",
  OUTROS: "Outros"
@@ -909,7 +909,7 @@ const NAV = [ {
   label: "FIIs"
  }, {
   id: "ETF_IR",
-  label: "ETF Irlandês"
+  label: "Irlanda"
  }, {
   id: "ETF_US",
   label: "Estados Unidos"
@@ -3303,7 +3303,7 @@ const nativoRede = () => {
 function yahooAviso() {
  if (nativoRede()) return {
   ok: true,
-  t: "Yahoo Finance ativo neste " + nomeAppNativo() + ": sem chave e sem cota mensal, para Ações, FIIs, ETF Irlandês, Estados Unidos, cripto e o dólar. Se o Yahoo falhar, cada ativo cai na hora na fonte de reserva (brapi.dev, Alpha Vantage, Twelve Data, Binance, AwesomeAPI)."
+  t: "Yahoo Finance ativo neste " + nomeAppNativo() + ": sem chave e sem cota mensal, para Ações, FIIs, Irlanda, Estados Unidos, cripto e o dólar. Se o Yahoo falhar, cada ativo cai na hora na fonte de reserva (brapi.dev, Alpha Vantage, Twelve Data, Binance, AwesomeAPI)."
  };
  if (ehNativo()) return {
   ok: false,
@@ -6065,7 +6065,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.5.1";
+const APP_VER = "v2.5.2";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -10890,7 +10890,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     <p className="font-bold uppercase tracking-wide pt-1">Dividendos até 2023 — carnê-leão:</p>
     <p>• Ficha ${b("Rendimentos Tributáveis Recebidos de PF/Exterior")} → ${b("Outras Informações")}, aba ${b("Exterior")}, mês a mês, pela PTAX de compra do último dia útil da primeira quinzena do mês ANTERIOR (tabela congelada no Portfólio); o imposto retido (${b(fAliq(divAliqEm(state.divCfg, hojeISO())))}) é compensado em ${b("Imposto Pago/Retido")}.</p>
   <//>`;
- const avisoEtfIR = html`<${CaixaAviso} titulo="📋 Como declarar — ETF Irlandês">
+ const avisoEtfIR = html`<${CaixaAviso} titulo="📋 Como declarar — Irlanda (ETF)">
     <p>• ${b("Ativo no exterior:")} declarar em ${b("Bens e Direitos")} ${bc("BD_ETF_IR")} pelo custo em R$ (dólar médio de cada compra).</p>
     <p>• ${b("Venda:")} desde 2024 (Lei 14.754) o resultado vai para o ${b("Rendimento ou Perda")} da ficha do bem — 15% no ajuste anual, sem DARF mensal; veja ${b("Imposto IRPF › Exterior")}. Até 2023, ganho de capital apurado na venda (a Origem BRA/USA do dólar importa para o cálculo).</p>
     <p>• ${b("Rendimentos:")} ETFs acumuladores (IWDA/EIMI) não distribuem — sem venda no ano, a ficha não tem quadro Aplicação Financeira.</p>
@@ -14528,7 +14528,7 @@ const COTA_FONTES = {
  },
  alpha: {
   nome: "Alpha Vantage",
-  cls: "ETF Irlandês",
+  cls: "Irlanda",
   tipo: "diária",
   kst: "alphaKey"
  },
@@ -15147,7 +15147,7 @@ async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
   const hist = {};
   const list = (state.assets || []).filter(a => a.type === "ETF_IR" && !manual[a.ticker] && ALPHA_SYM[a.ticker]);
   if (!list.length) {
-   erros.push("Nenhum ETF Irlandês mapeado on-line");
+   erros.push("Nenhum ativo da Irlanda on-line nesta classe");
    return {
     classe: classe,
     n: 0,
@@ -15164,7 +15164,7 @@ async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
   }
   const ctA = cotaAtiva(state, "alpha");
   if (ctA && ctA.exato) {
-   erros.push("ETF Irlandês: " + cotaFrase("alpha", ctA));
+   erros.push("Irlanda: " + cotaFrase("alpha", ctA));
    return {
     classe: classe,
     n: 0,
@@ -15179,7 +15179,7 @@ async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
     fonte: "alpha",
     v: cotaA
    });
-   erros.push("ETF Irlandês: " + cotaFrase("alpha", cotaA) + " (a Alpha Vantage não divulga o horário)");
+   erros.push("Irlanda: " + cotaFrase("alpha", cotaA) + " (a Alpha Vantage não divulga o horário)");
   };
   for (let i = 0; i < list.length; i++) {
    if (cancelado(sig)) break;
@@ -15850,7 +15850,7 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
  const temAcaoFii = byType.ACAO || byType.FII;
  const avisos = [];
  if (temAcaoFii && !brapiToken) avisos.push("Token brapi.dev não configurado — Ações/FIIs não atualizam on-line.");
- if (byType.ETF_IR && !alphaKey) avisos.push("API key Alpha Vantage não configurada — ETF Irlandês não atualiza on-line.");
+ if (byType.ETF_IR && !alphaKey) avisos.push("API key Alpha Vantage não configurada — Irlanda não atualiza on-line.");
  if (byType.ETF_US && !twelveKey) avisos.push("API key Twelve Data não configurada — Estados Unidos não atualiza on-line.");
  const usdTxt = "R$ " + (+rates.USD || 0).toFixed(4).replace(".", ",");
  const seloFx = manualFx ? html`<span className="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 text-[10px] font-bold">MANUAL</span>` : "";
@@ -15864,7 +15864,7 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 className="text-2xl font-black text-slate-800 tracking-tight">Cotações</h2>
-        <p className="text-[10px] text-slate-300">Cada classe tem botão e horário próprios · digite um preço para sobrepor manualmente. Fontes: ${nativoRede() ? "Yahoo Finance; reserva: " : ""}brapi.dev · Alpha Vantage (ETF IR) · Twelve Data (ETF US) · Binance (Cripto) · AwesomeAPI (Dólar)</p>
+        <p className="text-[10px] text-slate-300">Cada classe tem botão e horário próprios · digite um preço para sobrepor manualmente. Fontes: ${nativoRede() ? "Yahoo Finance; reserva: " : ""}brapi.dev · Alpha Vantage (Irlanda) · Twelve Data (Estados Unidos) · Binance (Cripto) · AwesomeAPI (Dólar)</p>
       </div>
       <div className="flex items-center gap-2">
         ${btnManuais}
@@ -22313,7 +22313,7 @@ function ConfigPage({state: state, dispatch: dispatch}) {
         <p className="font-bold pt-1">Preço dos ativos</p>
         <p>• <strong>Ações e FIIs (B3):</strong> brapi.dev — token gratuito, 1.000 requisições/mês e 1 ativo por requisição: cada atualização de Ações e FIIs gasta uma requisição por ticker on-line. Preço de fechamento em R$.</p>
         <p>• <strong>Cota esgotada:</strong> quando uma fonte recusa por limite, uma faixa âmbar aparece no topo de todas as telas dizendo quando ela libera (toque para ver a janela e o consumo). Com a data exata conhecida, a classe fica pausada até lá, sem gastar chamada.</p>
-        <p>• <strong>ETF Irlandês (IWDA, EIMI):</strong> Alpha Vantage — API key gratuita, 25 requisições/dia (basta para os 2 ETFs). Cotação em US$, Bolsa de Londres.</p>
+        <p>• <strong>Irlanda (ETFs IWDA e EIMI):</strong> Alpha Vantage — API key gratuita, 25 requisições/dia (basta para os 2 ETFs). Cotação em US$, Bolsa de Londres.</p>
         <p>• <strong>Estados Unidos (ETF e Stock):</strong> Twelve Data — API key gratuita, 800 requisições/dia. Cotação em US$, NYSE/Nasdaq.</p>
         <p>• <strong>Bitcoin e demais criptos:</strong> Binance (par em reais, ex.: BTCBRL) — sem chave, sem cadastro; o que ela não trouxer vai pela AwesomeAPI. Preço em R$.</p>
         <p>• <strong>Renda Fixa:</strong> não há preço para digitar. O selo diz de onde sai o valor: <strong>mercado</strong> quando o app tem o PU do Tesouro do mês corrente, e <strong>curva</strong> quando o valor é calculado pelo indexador contratado. Título bancário fica sempre na curva; Tesouro passa a <strong>mercado</strong> depois de sincronizar a Renda Fixa.</p>
@@ -22329,8 +22329,8 @@ function ConfigPage({state: state, dispatch: dispatch}) {
         <p>• <strong>Ações e FIIs:</strong> o plano gratuito do brapi.dev devolve <strong>3 meses</strong> de fechamento,
         na mesma requisição da cotação. Abrindo o app ao menos uma vez por trimestre, nunca falta mês.
         Passando disso, o intervalo descoberto fica em branco.</p>
-        <p>• <strong>ETF irlandês, Estados Unidos e cripto:</strong> as fontes devolvem anos de histórico —
-        de 2009 no ETF irlandês, 12 meses na cripto. Aqui a busca só acontece quando existe buraco,
+        <p>• <strong>Irlanda, Estados Unidos e cripto:</strong> as fontes devolvem anos de histórico —
+        de 2009 na Irlanda, 12 meses na cripto. Aqui a busca só acontece quando existe buraco,
         para não gastar cota à toa.</p>
         <p>• Usamos sempre o <strong>preço de fechamento</strong>, nunca o ajustado por proventos. O ajustado
         reprecifica o passado a cada dividendo e faria a sua evolução patrimonial mudar sozinha.</p>
@@ -22343,7 +22343,7 @@ function ConfigPage({state: state, dispatch: dispatch}) {
           onInput=${e => setTok(e.target.value)}/>
       </div>
       <div>
-        <label className="block text-xs font-bold text-slate-400 uppercase tracking-widest mb-2">API key Alpha Vantage <span className="text-slate-300 normal-case">(ETF Irlandês, USD)</span></label>
+        <label className="block text-xs font-bold text-slate-400 uppercase tracking-widest mb-2">API key Alpha Vantage <span className="text-slate-300 normal-case">(Irlanda, USD)</span></label>
         <input type="password" className=${I} value=${avk} placeholder="Cole aqui a sua API key gratuita..."
           onInput=${e => setAvk(e.target.value)}/>
       </div>
