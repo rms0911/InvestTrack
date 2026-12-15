@@ -3257,7 +3257,7 @@ const carimboLocal = () => {
  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "_" + p(d.getHours()) + "-" + p(d.getMinutes()) + "-" + p(d.getSeconds());
 };
 
-const backupTexto = st => JSON.stringify(st, null, 2);
+const backupTexto = st => JSON.stringify(comSimulacao(st), null, 2);
 
 const BKP_PREFIXO = "investtrack" + GAVETA_SUF;
 
@@ -3756,7 +3756,11 @@ function syncGravaAoSair(st) {
    pulou: "sem leitura"
   };
   const base = syncLe().base;
-  if (!syncPodeGravar(st.alteradoEm, d.drv, base)) return {
+  if (d.j) simAplicaPacote(d.j.simulacao, "drive");
+  const simL = +SIM_DRAFT.em || 0, simD = +((d.j || {}).simulacao || {}).em || 0;
+  const cart = syncPodeGravar(st.alteradoEm, d.drv, base);
+  const soSim = !cart && simL > simD && (+st.alteradoEm || 0) === (+d.drv || 0);
+  if (!cart && !soSim) return {
    pulou: "nada a levar"
   };
   return syncGravaAgora(st);
@@ -3766,6 +3770,7 @@ function syncGravaAoSair(st) {
 function syncConfere(st) {
  return syncLeDrive().then(d => {
   if (!d) return null;
+  if (d.j) simAplicaPacote(d.j.simulacao, "drive");
   const base = syncLe().base, loc = +st.alteradoEm || 0;
   if (!loc && !d.carimbo) return null;
   const dec = syncDecide(loc, d.drv, base);
@@ -3838,6 +3843,30 @@ function useSyncDrive(state, dispatch, ready) {
   carregar: carregar,
   manter: manter
  };
+}
+
+function AvisoSimSync() {
+ const [a, setA] = useState(null);
+ useEffect(() => {
+  if (typeof window === "undefined" || !window.addEventListener) return;
+  let tm = null;
+  const on = e => {
+   const d = e && e.detail || {};
+   setA(d);
+   if (tm) clearTimeout(tm);
+   tm = setTimeout(() => setA(null), 1e4);
+  };
+  window.addEventListener("it-sim-ext", on);
+  return () => {
+   window.removeEventListener("it-sim-ext", on);
+   if (tm) clearTimeout(tm);
+  };
+ }, []);
+ if (!a) return null;
+ return html`<div className="mb-4 rounded-xl px-4 py-2 text-xs border bg-sky-50 border-sky-200 text-sky-800 flex items-center gap-2">
+    <span>🧪 Simulação atualizada com a ${a.origem === "backup" ? "do backup importado" : "do Drive"}${a.por ? " (" + a.por + ", " + fmtQuando(a.em) + ")" : ""} — era a mais nova.</span>
+    <button onClick=${() => setA(null)} className="ml-auto text-sky-400 hover:text-sky-700 font-bold px-1">✕</button>
+  </div>`;
 }
 
 function AvisoSync({sinc: sinc}) {
@@ -4697,6 +4726,7 @@ function mesclaSeeds(saved, atual) {
   irpf: corr.irpf,
   posIni: posIni,
   baseHist: baseHist,
+  simulacao: undefined,
   taxas: Array.isArray(saved.taxas) ? saved.taxas : saved.taxas ? [ {
    ...saved.taxas,
    de: "2019-01-01"
@@ -6035,7 +6065,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.3.0";
+const APP_VER = "v2.4.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -19241,12 +19271,80 @@ function avisaSimMudou() {
  } catch (e) {}
 }
 
+const SIM_CONTEUDO = [ "sims", "lims", "novos", "usd", "caixa" ];
+
 function gravaSimDraft(campo, valor) {
+ if (SIM_CONTEUDO.indexOf(campo) >= 0 && JSON.stringify(SIM_DRAFT[campo]) !== JSON.stringify(valor)) {
+  SIM_DRAFT.em = Date.now();
+  SIM_DRAFT.por = dispositivo();
+ }
  SIM_DRAFT[campo] = valor;
  try {
   localStorage.setItem(SIM_DRAFT_KEY, JSON.stringify(SIM_DRAFT));
  } catch (e) {}
  return valor;
+}
+
+function simPacote() {
+ if (!(+SIM_DRAFT.em > 0)) return null;
+ const p = {
+  em: +SIM_DRAFT.em,
+  por: SIM_DRAFT.por || ""
+ };
+ SIM_CONTEUDO.forEach(k => {
+  if (SIM_DRAFT[k] !== undefined) p[k] = SIM_DRAFT[k];
+ });
+ return p;
+}
+
+function comSimulacao(st) {
+ const p = simPacote();
+ return p ? {
+  ...st,
+  simulacao: p
+ } : st;
+}
+
+function simTemAlgo(p) {
+ if (!p) return false;
+ if (Array.isArray(p.novos) && p.novos.length) return true;
+ if (p.lims && typeof p.lims === "object" && Object.keys(p.lims).length) return true;
+ if (p.sims && typeof p.sims === "object" && Object.values(p.sims).some(x => x && (naoNeg(x.qty) > 0 || x.px !== undefined && x.px !== ""))) return true;
+ return naoNeg(numBR(p.usd)) > 0;
+}
+
+const SIM_TIPO = {
+ sims: "obj",
+ lims: "obj",
+ novos: "arr",
+ usd: "str",
+ caixa: "str"
+};
+
+function simAplicaPacote(p, origem) {
+ if (!p || typeof p !== "object" || Array.isArray(p) || !(+p.em > (+SIM_DRAFT.em || 0))) return false;
+ SIM_CONTEUDO.forEach(k => {
+  const v = p[k], t = SIM_TIPO[k];
+  const ok = t === "arr" ? Array.isArray(v) : t === "obj" ? v && typeof v === "object" && !Array.isArray(v) : typeof v === "string";
+  if (ok) SIM_DRAFT[k] = v; else delete SIM_DRAFT[k];
+ });
+ SIM_DRAFT.em = +p.em;
+ SIM_DRAFT.por = String(p.por || "");
+ SIM_DRAFT.ativa = simTemAlgo(SIM_DRAFT);
+ try {
+  localStorage.setItem(SIM_DRAFT_KEY, JSON.stringify(SIM_DRAFT));
+ } catch (e) {}
+ try {
+  if (typeof window !== "undefined" && window.dispatchEvent && typeof CustomEvent === "function") window.dispatchEvent(new CustomEvent("it-sim-ext", {
+   detail: {
+    em: +p.em,
+    por: String(p.por || ""),
+    origem: origem || ""
+   }
+  }));
+ } catch (e) {}
+ avisaSimMudou();
+ return true;
 }
 
 function useSimAtiva() {
@@ -19262,6 +19360,12 @@ function useSimAtiva() {
 
 function useRascunhoSim(campo, padrao) {
  const [v, set] = useState(() => SIM_DRAFT[campo] !== undefined ? SIM_DRAFT[campo] : padrao);
+ useEffect(() => {
+  if (typeof window === "undefined" || !window.addEventListener) return;
+  const on = () => set(SIM_DRAFT[campo] !== undefined ? SIM_DRAFT[campo] : padrao);
+  window.addEventListener("it-sim-ext", on);
+  return () => window.removeEventListener("it-sim-ext", on);
+ }, []);
  const setar = nv => set(prev => gravaSimDraft(campo, typeof nv === "function" ? nv(prev) : nv));
  return [ v, setar ];
 }
@@ -19384,9 +19488,49 @@ function simNovosComoAtivos(novos, sims) {
   curPx: naoNeg(((sims || {})[n.id] || {}).px),
   limRisco: 0,
   _novo: true,
-  _liq: !!n.liq
+  _liq: !!n.liq,
+  _adj: n.adj === "cls" || n.adj === "cart" ? n.adj : ""
  }));
 }
+
+function simDescontos(reais, novos, lims) {
+ const base = a => simLimEf(lims, a), d = {}, excede = {};
+ const somaCls = {};
+ let somaTot = 0;
+ (reais || []).forEach(a => {
+  const b = base(a);
+  somaCls[a.type] = (somaCls[a.type] || 0) + b;
+  somaTot += b;
+ });
+ const pedeCls = {};
+ let pedeTot = 0;
+ (novos || []).forEach(n => {
+  const L = naoNeg((lims || {})[n.id]);
+  if (!(L > 0) || !n || n._adj !== "cls" && n._adj !== "cart") return;
+  const doCls = n._adj === "cls", S = doCls ? somaCls[n.type] || 0 : somaTot;
+  if (doCls) pedeCls[n.type] = (pedeCls[n.type] || 0) + L; else pedeTot += L;
+  if (!(S > 0)) return;
+  (reais || []).filter(a => !doCls || a.type === n.type).forEach(a => {
+   d[a.id] = (d[a.id] || 0) + L * base(a) / S;
+  });
+ });
+ (novos || []).forEach(n => {
+  if (!n) return;
+  if (n._adj === "cls" && (pedeCls[n.type] || 0) > (somaCls[n.type] || 0) + 1e-12) excede[n.id] = true;
+  if (n._adj === "cart" && pedeTot > somaTot + 1e-12) excede[n.id] = true;
+ });
+ (reais || []).forEach(a => {
+  if ((d[a.id] || 0) > base(a) + 1e-12) (novos || []).forEach(n => {
+   if (n && (n._adj === "cart" || n._adj === "cls" && n.type === a.type) && naoNeg((lims || {})[n.id]) > 0) excede[n.id] = true;
+  });
+ });
+ return {
+  d: d,
+  excede: excede
+ };
+}
+
+const simLimFinal = (lims, desc, a) => a && a._novo ? simLimEf(lims, a) : Math.max(0, simLimEf(lims, a) - (((desc || {}).d || {})[a.id] || 0));
 
 function simElast(elastCfg, ativosReais) {
  const cfg = elastNormaliza(elastCfg), tem = {};
@@ -19440,7 +19584,7 @@ function simNovoValida(f, ativosSim, novos, todosAtivos) {
  };
 }
 
-function simAlteracoes(todos, sims, lims, pads, usdAlt) {
+function simAlteracoes(todos, sims, lims, pads, usdAlt, desc) {
  const porAtivo = {}, porClasse = {};
  let algum = false;
  (todos || []).forEach(a => {
@@ -19448,7 +19592,7 @@ function simAlteracoes(todos, sims, lims, pads, usdAlt) {
   const sv = (sims || {})[a.id] || {};
   const q = naoNeg(sv.qty) > 0;
   const p = !a._novo && simPxAlterado(sv.px, (pads || {})[a.id]);
-  const l = !a._novo && simLimAlterado(lims, a);
+  const l = !a._novo && (simLimAlterado(lims, a) || (((desc || {}).d || {})[a.id] || 0) > 1e-12);
   const u = !!usdAlt && (AT[a.type] || {}).cur === "USD";
   porAtivo[a.id] = {
    qty: q,
@@ -19470,7 +19614,7 @@ function simAlteracoes(todos, sims, lims, pads, usdAlt) {
  };
 }
 
-function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativosSim: ativosSim, todosAtivos: todosAtivos, aberto: aberto, onToggle: onToggle, onAdd: onAdd, onRemove: onRemove, onRemoveAll: onRemoveAll}) {
+function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativosSim: ativosSim, todosAtivos: todosAtivos, aberto: aberto, onToggle: onToggle, onAdd: onAdd, onRemove: onRemove, onRemoveAll: onRemoveAll, onAdj: onAdj, excede: excede}) {
  const [f, setF] = useState({
   cls: "",
   tk: "",
@@ -19527,6 +19671,13 @@ function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativo
    cur: "BRL"
   };
   const l = (limSim || {})[x.id];
+  const podeCls = temCls(x.type);
+  const caixa = (v, rot, pode, dica) => html`<label key=${v} title=${dica}
+      className=${"flex items-center gap-1 whitespace-nowrap " + (pode ? "cursor-pointer text-slate-600" : "text-slate-300")}>
+      <input type="checkbox" checked=${x.adj === v} disabled=${!pode} style=${{
+   accentColor: COR_SIM_NOVO
+  }}
+        onChange=${() => onAdj && onAdj(x.id, x.adj === v ? "" : v)}/>${rot}</label>`;
   return html`<div key=${x.id} className="flex items-center gap-2 flex-wrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]"
       style=${{
    borderLeft: "4px solid " + COR_SIM_NOVO
@@ -19537,6 +19688,12 @@ function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativo
       <span className="text-slate-400 tabular-nums">${naoNeg(l) > 0 ? "limite " + fPctAbs(naoNeg(l)) : "sem limite"}</span>
       <button type="button" title=${"Tirar " + x.ticker + " da simulação"} onClick=${() => onRemove(x.id)}
         className="text-slate-300 hover:text-red-500 font-bold px-1">✕</button>
+      <div className="w-full flex items-center gap-4 flex-wrap pt-1 border-t border-slate-50">
+        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Ajuste automático do limite</span>
+        ${caixa("cls", "Ajustar na classe", podeCls, podeCls ? "O limite de " + x.ticker + " sai dos ativos de " + Tn.label + " que estão na carteira, proporcional ao limite de cada um" : "Classe nova: não há ativo da carteira em " + Tn.label + " para descontar")}
+        ${caixa("cart", "Ajustar na carteira", true, "O limite de " + x.ticker + " sai de todos os ativos da carteira, proporcional ao limite de cada um")}
+        ${(excede || {})[x.id] && html`<span className="text-[10px] font-bold text-red-600">⚠ o limite pedido passa do que há para descontar — ajuste parcial</span>`}
+      </div>
     </div>`;
  });
  return html`<${Card} className="overflow-hidden relative z-0">
@@ -19549,7 +19706,7 @@ function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativo
   background: "#fdf4ff"
  }}>🧪</span>
       <div className="flex flex-col leading-tight min-w-0">
-        <span className="font-bold text-slate-700 text-sm">Simular fora da carteira</span>
+        <span className="font-bold text-slate-700 text-sm">Simular Novos Ativos/Classes</span>
         <span className="text-[10px] text-slate-400">ativos e classes que você não tem — só nesta tela</span>
       </div>
       ${n > 0 && html`<span className="text-[10px] font-bold rounded-full px-2 py-0.5 tabular-nums flex-shrink-0"
@@ -19680,7 +19837,8 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
  const caixaNum = numBR(caixa);
  const novosAt = useMemo(() => simNovosComoAtivos(novos, sims), [ novos, sims ]);
  const todos = useMemo(() => assets.concat(novosAt), [ assets, novosAt ]);
- const limEf = a => simLimEf(limSim, a);
+ const desc = useMemo(() => simDescontos(assets, novosAt, limSim), [ assets, novosAt, limSim ]);
+ const limEf = a => simLimFinal(limSim, desc, a);
  const elastSim = useMemo(() => simElast(state.elastCfg, assets), [ state.elastCfg, assets ]);
  const stEl = {
   elastCfg: elastSim
@@ -19760,7 +19918,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
  todos.forEach(a => {
   pads[a.id] = (calc.byA[a.id] || {}).pxPad;
  });
- const alt = simAlteracoes(todos, sims, limSim, pads, usdAlt);
+ const alt = simAlteracoes(todos, sims, limSim, pads, usdAlt, desc);
  const emSim = alt.algum;
  useEffect(() => {
   if (!!SIM_DRAFT.ativa !== emSim) gravaSimDraft("ativa", emSim);
@@ -19782,11 +19940,17 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
    return (a.ticker || id) + ": " + fPctAbs(+a.limRisco || 0) + " → " + fPctAbs(limEf(a));
   });
   if (!window.confirm("Gravar na carteira " + (ids.length === 1 ? "o limite simulado" : "os " + ids.length + " limites simulados") + "?\n\n" + det.join("\n") + "\n\nPassam a valer no Painel, na Carteira e no backup.")) return;
+  const vals = {};
+  ids.forEach(id => {
+   vals[id] = limEf(assets.filter(x => x.id === id)[0] || {
+    id: id
+   });
+  });
   ids.forEach(id => dispatch({
    type: "SET_LIM",
    p: {
     id: id,
-    v: limSim[id]
+    v: vals[id]
    }
   }));
   setLimSim(m => {
@@ -19803,6 +19967,10 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
    ids.forEach(id => delete o[id]);
    return o;
   });
+  if (novos.some(x => x.adj)) setNovos(l => (Array.isArray(l) ? l : []).map(x => x.adj ? {
+   ...x,
+   adj: ""
+  } : x));
  };
  const addNovo = r => {
   const id = "simn_" + Date.now().toString(36) + "_" + r.novo.ticker;
@@ -19994,7 +20162,11 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
     <${SimNovoBox} novos=${novos} sims=${sims} limSim=${limSim} rSim=${rSim}
       ativosSim=${assets} todosAtivos=${state.assets || []}
       aberto=${novoAberto === true} onToggle=${() => setNovoAberto(novoAberto !== true)}
-      onAdd=${addNovo} onRemove=${id => tiraNovos([ id ])} onRemoveAll=${() => tiraNovos(novos.map(x => x.id))}/>
+      onAdd=${addNovo} onRemove=${id => tiraNovos([ id ])} onRemoveAll=${() => tiraNovos(novos.map(x => x.id))}
+      onAdj=${(id, v) => setNovos(l => (Array.isArray(l) ? l : []).map(x => x.id === id ? {
+  ...x,
+  adj: v
+ } : x))} excede=${desc.excede}/>
 
     ${Object.entries(AT).map(([tk, T]) => {
   const grp = todos.filter(a => a.type === tk);
@@ -20121,7 +20293,8 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
    const hasSim = naoNeg(s.qty) > 0;
    const corLp = r.lp >= 0 ? "#059669" : "#dc2626";
    const corLpN = r.newLp >= 0 ? "#059669" : "#dc2626";
-   const limTxt = limDraft[a.id] !== undefined ? limDraft[a.id] : lim ? +(lim * 100).toFixed(4) : "";
+   const autoAj = !novo && (desc.d[a.id] || 0) > 1e-12;
+   const limTxt = !autoAj && limDraft[a.id] !== undefined ? limDraft[a.id] : lim ? +(lim * 100).toFixed(4) : "";
    const alvoA = alvoRisco(lim, eCls);
    const dicaLim = "Limite de risco: teto aceito para o ativo. " + (eCls > 0 ? "Com elasticidade de " + fElast(eCls) + "% em " + T.label + ", a posição pretendida é o limite ÷ (1 + " + fElast(eCls) + "%) — " : "Sem elasticidade (0%) em " + T.label + ", a posição pretendida é o próprio limite — ") + (lim ? fPctAbs(lim) + " de teto = " + fPctAbs(alvoA) + " de alvo." : "defina um valor.");
    const pctCompra = calc.extra > 0 ? r.cost / calc.extra : 0;
@@ -20202,16 +20375,25 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
    }}> ${pNew > pNow ? "▲" : "▼"}</span>`}
                   </td>
                   <td className="px-2 py-2 bg-amber-50/30 text-right" title=${dicaLim}>
-                    <input type="number" step="0.5" min="0" max="100" value=${limTxt} placeholder="0"
+                    <input type="number" step="0.5" min="0" max="100" value=${limTxt} placeholder="0" disabled=${autoAj}
                       onKeyDown=${bloqueiaNeg} onInput=${e => {
     const v = aceitaNaoNeg(e, limTxt);
     if (v !== null) setLim(a, v);
    }} onBlur=${() => fimLim(a.id)}
-                      className=${INL} style=${{
+                      className=${INL} style=${autoAj ? {
+    width: "72px",
+    display: "inline-block",
+    background: "#fdf4ff",
+    borderColor: "#f0abfc",
+    color: COR_SIM_NOVO
+   } : {
     width: "72px",
     display: "inline-block"
    }}/>
                     <span className="block text-[10px] text-slate-400 mt-0.5">alvo ${fPctAbs(alvoA)}</span>
+                    ${autoAj && html`<span className="block text-[10px] font-bold" style=${{
+    color: COR_SIM_NOVO
+   }} title="Desconto do ajuste automático de um ativo novo — desmarque a caixa no submenu para editar">ajuste automático</span>`}
                     ${altA.lim && html`<span className="block text-[10px] font-bold text-amber-600" title="Limite gravado na carteira — o de cima é só simulação">carteira ${fPctAbs(+a.limRisco || 0)}</span>`}
                   </td>
                   <td className="px-3 py-2.5">
@@ -21858,7 +22040,8 @@ function ConfigPage({state: state, dispatch: dispatch}) {
     type: "SET",
     payload: mesclado
    });
-   alert("✓ Dados importados com sucesso!" + (novos.length ? "\n\nAtivos acrescentados do sistema: " + novos.join(", ") : ""));
+   const simVeio = simAplicaPacote(parsed.simulacao, "backup");
+   alert("✓ Dados importados com sucesso!" + (novos.length ? "\n\nAtivos acrescentados do sistema: " + novos.join(", ") : "") + (simVeio ? "\n\nA simulação do arquivo era mais nova e entrou no lugar da daqui." : ""));
    e.target.value = "";
   };
   r.onerror = () => {
@@ -23288,7 +23471,8 @@ function leBackup(file, state, dispatch, opts) {
    type: "SET",
    payload: mesclado
   });
-  window.alert("✓ Importado: " + nAssets + " ativo(s), " + nEvents + " operação(ões), " + nProv + " provento(s)" + (nMeses ? " e histórico de " + nMeses + " ticker(s)" : "") + (novos.length ? "\n\nAcrescentados: " + novos.join(", ") : ""));
+  const simVeio = simAplicaPacote(parsed.simulacao, "backup");
+  window.alert("✓ Importado: " + nAssets + " ativo(s), " + nEvents + " operação(ões), " + nProv + " provento(s)" + (nMeses ? " e histórico de " + nMeses + " ticker(s)" : "") + (novos.length ? "\n\nAcrescentados: " + novos.join(", ") : "") + (simVeio ? "\n\nA simulação do arquivo era mais nova e entrou no lugar da daqui." : ""));
   if (opts.onFim) opts.onFim();
  };
  r.readAsText(file);
@@ -23386,7 +23570,7 @@ function App() {
   flex: 1,
   padding: "24px",
   minWidth: 0
- }}><${AvisoSync} sinc=${sinc}/><${AvisoCota} state=${state}/>${renderPage()}</main>
+ }}><${AvisoSync} sinc=${sinc}/><${AvisoSimSync}/><${AvisoCota} state=${state}/>${renderPage()}</main>
   </div>`;
 }
 
