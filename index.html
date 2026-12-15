@@ -4717,6 +4717,13 @@ function mesclaSeeds(saved, atual) {
  if (mig.n) console.log("[migração] " + mig.n + " provento(s) com condição renomeada para AV/ET");
  const corr = sincCorretoras(saved.corrCfg, ir);
  if (corr.novas.length) injetados.push("(corretoras acrescentadas à lista: " + corr.novas.join(", ") + ")");
+ assets = assets.map(x => {
+  const n = clsEfetiva(x) === "RENDA_FIXA" ? String(((corr.irpf || {})[x.ticker] || {}).nome || "").trim() : "";
+  return n && n !== x.name ? {
+   ...x,
+   name: n
+  } : x;
+ });
  return {
   ...base,
   ...saved,
@@ -5154,9 +5161,44 @@ function reducer(s, a) {
    };
   }
 
+ case "RF_NOME":
+  {
+   const at = (s.assets || []).find(x => x.id === a.id), nome = String(a.nome || "").trim();
+   if (!at || !nome || clsEfetiva(at) !== "RENDA_FIXA") return s;
+   const f = (s.irpf || {})[at.ticker] || {};
+   if (at.name === nome && (!f.nome || f.nome === nome)) return s;
+   return {
+    ...s,
+    assets: s.assets.map(x => x.id === a.id ? {
+     ...x,
+     name: nome
+    } : x),
+    irpf: {
+     ...s.irpf || {},
+     [at.ticker]: {
+      ...f,
+      nome: nome
+     }
+    }
+   };
+  }
+
  case "UPD_ASSET":
   {
    const upd = a.p;
+   if (clsEfetiva(upd) === "RENDA_FIXA" && upd.name) {
+    const f = (s.irpf || {})[upd.ticker] || {};
+    if (f.nome && f.nome !== upd.name) s = {
+     ...s,
+     irpf: {
+      ...s.irpf,
+      [upd.ticker]: {
+       ...f,
+       nome: upd.name
+      }
+     }
+    };
+   }
    if ((upd.type === "ACAO" || upd.type === "FII") && upd.ticker) {
     const temOps = ((s.events || {})[upd.ticker] || []).length > 0;
     const piAtual = (s.posIni || {})[upd.ticker] || {};
@@ -6101,7 +6143,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.7.1";
+const APP_VER = "v2.7.2";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -7800,7 +7842,13 @@ function posRfEmData(asset, state, dataISO) {
  };
 }
 
-const rfChaveDecl = (a, i) => [ a.rfDecl ? "g:" + a.rfDecl : "t:" + (a.id || a.ticker), String(a.rfTipo || "").trim(), String((i || {}).corretora || "").trim(), String((i || {}).cnpjCorr || "").trim() ].join("‖");
+const rfChaveDecl = (a, i, state) => [ a.rfDecl ? "g:" + a.rfDecl : "t:" + (a.id || a.ticker), String(a.rfTipo || "").trim(), String((i || {}).corretora || "").trim(), String((i || {}).cnpjCorr || "").trim(), _digCnpj(rfEmissor(a, state)) ].join("‖");
+
+function rfEmissor(a, state) {
+ if (!a || ehTesouro(a.rfTipo)) return "";
+ const de = x => String((((state || {}).irpf || {})[x.ticker] || {}).cnpj || "").trim();
+ return de(a) || declPares(a, (state || {}).assets).map(de).find(Boolean) || "";
+}
 
 const semVencFim = x => String(x || "").replace(/ (\d{2}\/)?([A-Z]{3}|\d{2})\/\d{2}$/, "");
 
@@ -7824,9 +7872,10 @@ function fichasBdRF(state, ano) {
   const pais = paisDoAtivo(a, i);
   const corr = String(i.corretora || "").trim();
   const cnpj = String(i.cnpjCorr || "").trim();
-  const decl = rfChaveDecl(a, i), k = [ decl, gc.grupo, gc.codigo, pais ].join("‖");
+  const decl = rfChaveDecl(a, i, state), k = [ decl, gc.grupo, gc.codigo, pais ].join("‖");
   if (!gr.has(k)) gr.set(k, {
    decl: decl,
+   emissor: rfEmissor(a, state),
    corretora: corr,
    cnpjCorr: cnpj,
    grupo: gc.grupo,
@@ -7864,6 +7913,7 @@ function fichasBdRF(state, ano) {
    d.push(um ? nomes[0] + ": " + ap.join("; ") : vivos.map((x, j) => txtRFB(x.nome) + ": " + ap[j]).join("; "));
   } else if (vivos.length) d.push(vivos.map(parte).join("; "));
   if (zerados.length) d.push("RESGATADO NO ANO: " + zerados.map(x => txtRFB(x.nome)).join("; "));
+  if (g.emissor) d.push("EMISSOR CNPJ " + g.emissor);
   if (g.corretora) d.push("CUSTODIADO NA CORRETORA: " + txtRFB(g.corretora) + _sufCNPJ(g.cnpjCorr));
   d.push("VALOR DECLARADO PELO CUSTO DE AQUISICAO, SEM ATUALIZACAO PATRIMONIAL");
   const nomes = g.itens.map(x => x.ticker).join(" + ");
@@ -7875,8 +7925,8 @@ function fichasBdRF(state, ano) {
    classeLbl: (AT.RENDA_FIXA || {}).label || "Renda Fixa",
    nome: g.corretora || "",
    paisTxt: paisRotulo(g.pais, lista),
-   extraLbl: "CNPJ Corretora",
-   extraVal: g.cnpjCorr,
+   extraLbl: g.emissor ? "CNPJ Emissor" : "CNPJ Corretora",
+   extraVal: g.emissor || g.cnpjCorr,
    discrim: d.join(". ") + ".",
    ano: ano,
    anoAnt: ano - 1,
@@ -7904,7 +7954,7 @@ function fichasRendRF(state, ano) {
   const decl = rfChaveDecl({
    ...a,
    ticker: r.tk
-  }, i), k = [ decl, semCod ? "@SEM" : cod ].join("‖");
+  }, i, state), k = [ decl, semCod ? "@SEM" : cod ].join("‖");
   if (!gr.has(k)) gr.set(k, {
    decl: decl,
    codigo: cod,
@@ -10293,6 +10343,12 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  const ultimaVenda = [ ...events || [] ].filter(e => e.tipo === "V").sort((a, b) => (b.data || "").localeCompare(a.data || ""))[0];
  const resgRF = [ ...events || [] ].filter(e => e.tipo === "R").sort((a, b) => (b.data || "").localeCompare(a.data || ""))[0];
  const dataLiquida = isRF && resgRF && resgRF.data || ultimaVenda && ultimaVenda.data || hojeISO();
+ const cadVivo = {
+  name: ativoVivo.name,
+  sector: ativoVivo.sector,
+  caract: ativoVivo.caract,
+  rfDecl: ativoVivo.rfDecl
+ };
  const liquidar = () => {
   const de = (AT[asset.type] || {}).label || asset.type;
   if (!window.confirm("Liquidar " + asset.ticker + "?\n\n" + "O ativo sairá da classe " + de + " e passará para Liquidados.\n\n" + "• Posição zerada — nada em aberto\n" + "• Operações, proventos e histórico são preservados\n" + "• Passa a somente-leitura (dá para reabrir pelo cadeado)\n" + "• Na apuração de IR continua sendo tratado como " + de + "\n\n" + "Data de liquidação: " + new Date(dataLiquida + "T12:00:00").toLocaleDateString("pt-BR"))) return;
@@ -10300,6 +10356,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    type: "UPD_ASSET",
    p: {
     ...asset,
+    ...cadVivo,
     type: "EXTINTO",
     origem: asset.type,
     liquidadoEm: dataLiquida,
@@ -10318,6 +10375,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    type: "UPD_ASSET",
    p: {
     ...limpo,
+    ...cadVivo,
     type: org
    }
   });
@@ -11788,7 +11846,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
       ${ehRFcod ? html`<${RenomeiaTicker} asset=${asset} ativos=${state.assets} dispatch=${dispatch} onClose=${onClose}/>` : null}
       ${ehRFcod ? html`<${DeclaraJunto} asset=${asset} ativos=${state.assets} cands=${declCandidatos(asset, state.assets, state.irpf)} dispatch=${dispatch}/>` : null}
       <div className="grid grid-cols-2 gap-3">
-        ${campoIrpf("Nome do Ativo", html`<input className=${INP} value=${irpfData.nome || asset.name || ""} onInput=${e => dispatch({
+        ${ehRFcod ? campoIrpf("Nome do Ativo", html`<${NomeRF} asset=${asset} ativos=${state.assets} dispatch=${dispatch} cls=${INP}/>`) : campoIrpf("Nome do Ativo", html`<input className=${INP} value=${irpfData.nome || asset.name || ""} onInput=${e => dispatch({
   type: "UPD_IRPF",
   ticker: tk,
   p: {
@@ -11796,7 +11854,8 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    nome: e.target.value
   }
  })}/>`)}
-        ${isCripto || isETF ? null : campoIrpf("CNPJ", html`<input className=${INP} value=${irpfData.cnpj || ""} onInput=${e => dispatch({
+        ${ehRFcod && ehTesouro(asset.rfTipo) ? campoIrpf("CNPJ Emissor", html`<input className=${INPRO} readOnly value="não se aplica (Tesouro)"
+             title="No Tesouro Direto a declaração usa o CNPJ da corretora que custodia o título"/>`) : isCripto || isETF ? null : campoIrpf(ehRFcod ? "CNPJ Emissor" : "CNPJ", html`<input className=${INP} value=${irpfData.cnpj || ""} onInput=${e => dispatch({
   type: "UPD_IRPF",
   ticker: tk,
   p: {
@@ -11872,7 +11931,8 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
            ${listaPais.some(x => String(x.cod) === String(paisAtivo)) ? null : html`<option value=${paisAtivo}>${paisAtivo}</option>`}
          </select>`)}
       </div>
-            <div className="grid grid-cols-2 gap-3">
+            ${ehRFcod && !ehTesouro(asset.rfTipo) ? html`<p className="text-[11px] text-slate-500">${rfEmissor(asset, state) ? "CNPJ Emissor: o banco que emitiu o título (está no comprovante da aplicação). Vai na ficha de Bens e Direitos; na discriminação saem o dele e o da corretora." : "⚠️ Falta o CNPJ Emissor (está no comprovante da aplicação). Sem ele, a ficha sai com o CNPJ da corretora."}</p>` : null}
+      <div className="grid grid-cols-2 gap-3">
           ${campoIrpf("Setor", html`<select className=${INP} value=${setorVivo}
              onChange=${e => mudaClassif({
   sector: e.target.value
@@ -11961,7 +12021,9 @@ function declPares(asset, assets) {
 
 function declCandidatos(asset, assets, irpf) {
  const co = _corrDecl(irpf, asset.ticker), tp = String(asset.rfTipo || "").trim();
- return (assets || []).filter(x => x && x.id !== asset.id && clsEfetiva(x) === "RENDA_FIXA" && String(x.rfTipo || "").trim() === tp && (c => !co || !c || c === co)(_corrDecl(irpf, x.ticker)));
+ const em = tk => _digCnpj(((irpf || {})[tk] || {}).cnpj), e0 = ehTesouro(tp) ? "" : em(asset.ticker);
+ const casa = (p, q) => !p || !q || p === q;
+ return (assets || []).filter(x => x && x.id !== asset.id && clsEfetiva(x) === "RENDA_FIXA" && String(x.rfTipo || "").trim() === tp && casa(co, _corrDecl(irpf, x.ticker)) && casa(e0, em(x.ticker)));
 }
 
 function declOpcoes(cands) {
@@ -12014,28 +12076,47 @@ function ligaDecl(s, id, com) {
   ...x,
   rfDecl: g
  } : x);
- const ir = {
-  ...s.irpf || {}
- }, fa = ir[at.ticker] || {}, fb = ir[alvo.ticker] || {};
- const copia = (de, p) => ({
-  ...p,
-  corrId: de.corrId,
-  corretora: de.corretora,
-  cnpjCorr: de.cnpjCorr
- });
- let irpf = s.irpf;
- if (!fa.corretora && fb.corretora) irpf = {
+ const ir = s.irpf || {}, fa = ir[at.ticker] || {}, fb = ir[alvo.ticker] || {};
+ const com2 = (p, de) => {
+  let n = p;
+  if (!p.corretora && de.corretora) n = {
+   ...n,
+   corrId: de.corrId,
+   corretora: de.corretora,
+   cnpjCorr: de.cnpjCorr
+  };
+  if (!p.cnpj && de.cnpj && !ehTesouro(at.rfTipo)) n = {
+   ...n,
+   cnpj: de.cnpj
+  };
+  return n;
+ };
+ const na = com2(fa, fb), nb = com2(fb, fa);
+ const irpf = na === fa && nb === fb ? s.irpf : {
   ...ir,
-  [at.ticker]: copia(fb, fa)
- }; else if (fa.corretora && !fb.corretora) irpf = {
-  ...ir,
-  [alvo.ticker]: copia(fa, fb)
+  [at.ticker]: na,
+  [alvo.ticker]: nb
  };
  return {
   ...s,
   assets: assets,
   irpf: irpf
  };
+}
+
+function NomeRF({asset: asset, ativos: ativos, dispatch: dispatch, cls: cls}) {
+ const at = (ativos || []).find(x => x.id === asset.id) || asset;
+ const [v, setV] = useState(null);
+ return html`<input className=${cls} value=${v === null ? at.name || "" : v} onInput=${e => setV(e.target.value)}
+    onBlur=${e => {
+  const n = String(e.target.value || "").trim();
+  if (n && n !== at.name) dispatch({
+   type: "RF_NOME",
+   id: at.id,
+   nome: n
+  });
+  setV(null);
+ }}/>`;
 }
 
 const TXT_DECL = "Para o mesmo título com outro vencimento, que o informe do banco traz somado. Junta só no relatório do IRPF; na carteira continuam separados.";
@@ -12062,8 +12143,8 @@ function DeclaraJunto({asset: asset, ativos: ativos, cands: cands, dispatch: dis
       ${outras.map(o => html`<option key=${o.id} value=${o.id}>${declRotulo(o)}</option>`)}
     </select>
     ${pares.length ? html`<p>Saem juntos no relatório (${juntos.length}): <b>${juntos.map(x => x.ticker).join(", ")}</b></p>` : null}
-    ${fora.length ? html`<p className="font-bold text-amber-600">⚠️ ${fora.map(x => x.ticker).join(", ")}: tipo ou corretora diferente. No relatório sai separado.</p>` : null}
-    <p>${(cands || []).length || pares.length ? TXT_DECL : "Nenhum outro título do mesmo tipo e corretora: sai sozinho na declaração."}</p>
+    ${fora.length ? html`<p className="font-bold text-amber-600">⚠️ ${fora.map(x => x.ticker).join(", ")}: tipo, corretora ou CNPJ do emissor diferente. No relatório sai separado.</p>` : null}
+    <p>${(cands || []).length || pares.length ? TXT_DECL : "Nenhum outro título do mesmo tipo, corretora e emissor: sai sozinho na declaração."}</p>
   </div>`;
 }
 
