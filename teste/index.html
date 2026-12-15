@@ -6097,7 +6097,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.6.0";
+const APP_VER = "v2.6.1";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -20477,7 +20477,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
                     <span className="font-bold" style=${{
     color: corLp
    }}>${fBRL(r.lp)}</span>
-                    ${hasSim && html`<span className="block text-xs font-bold" style=${{
+                    ${hasSim && html`<span className="block text-xs font-bold whitespace-nowrap" style=${{
     color: corLpN
    }}>→ ${fBRL(r.newLp)}</span>`}</${Fragment}>`}
                   </td>
@@ -20485,7 +20485,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
                     <span className="font-bold" style=${{
     color: corLp
    }}>${fPctAbs(r.lpPct)}</span>
-                    ${hasSim && html`<span className="block text-xs font-bold" style=${{
+                    ${hasSim && html`<span className="block text-xs font-bold whitespace-nowrap" style=${{
     color: corLpN
    }}>→ ${fPctAbs(r.newLpPct)}</span>`}</${Fragment}>`}
                   </td>
@@ -20524,7 +20524,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
                     ${hasSim && caixaNum > 0 && html`<span className="block text-[10px] text-slate-400">${fPctAbs(pctCaixa)} do caixa</span>`}
                   </td>
                   <td className="px-3 py-2.5 text-right text-xs text-slate-500 tabular-nums">${novo ? traco : fPctAbs(pNow)}</td>
-                  <td className="px-3 py-2.5 text-right text-xs font-bold tabular-nums" style=${{
+                  <td className="px-3 py-2.5 text-right text-xs font-bold tabular-nums whitespace-nowrap" style=${{
     color: hasSim ? sc.text : "#94a3b8"
    }}>
                     ${fPctAbs(pNew)}
