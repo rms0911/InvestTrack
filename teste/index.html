@@ -6101,7 +6101,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.7.0";
+const APP_VER = "v2.7.1";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -7852,7 +7852,8 @@ function fichasBdRF(state, ano) {
  });
  const lista = paisLista(state);
  return [ ...gr.values() ].sort((x, y) => (x.corretora || "￿").localeCompare(y.corretora || "￿", "pt-BR") || String(x.codigo).localeCompare(String(y.codigo), "pt-BR") || String(x.itens[0].ticker).localeCompare(String(y.itens[0].ticker), "pt-BR")).map(g => {
-  g.itens.sort((x, y) => String(x.ticker).localeCompare(String(y.ticker), "pt-BR"));
+  const t0 = x => ((state.events || {})[x.ticker] || []).filter(e => e && e.tipo === "A").map(e => String(e.data || "")).sort()[0] || "";
+  g.itens.sort((x, y) => t0(x).localeCompare(t0(y)) || String(x.ativo.rfVenc || "").localeCompare(String(y.ativo.rfVenc || "")) || String(x.ticker).localeCompare(String(y.ticker), "pt-BR"));
   const vivos = g.itens.filter(x => Math.abs(x.sitAno) > .004);
   const zerados = g.itens.filter(x => Math.abs(x.sitAno) <= .004);
   const parte = x => txtRFB(x.nome) + (x.qtdAno > 0 ? " (" + fNumC(x.qtdAno, 2) + " UN)" : "");
@@ -11963,6 +11964,23 @@ function declCandidatos(asset, assets, irpf) {
  return (assets || []).filter(x => x && x.id !== asset.id && clsEfetiva(x) === "RENDA_FIXA" && String(x.rfTipo || "").trim() === tp && (c => !co || !c || c === co)(_corrDecl(irpf, x.ticker)));
 }
 
+function declOpcoes(cands) {
+ const gr = new Map;
+ (cands || []).forEach(x => {
+  const k = x.rfDecl || x.id;
+  if (gr.has(k)) gr.get(k).n++; else gr.set(k, {
+   id: x.id,
+   base: x,
+   n: 0
+  });
+ });
+ return [ ...gr.values() ];
+}
+
+const _txtVinc = n => n ? " (+" + n + (n === 1 ? " vinculado)" : " vinculados)") : "";
+
+const declRotulo = o => o.base.ticker + _txtVinc(o.n) + " · " + rfRotulo(o.base) + (o.base.rfVenc ? " · venc. " + fDate(o.base.rfVenc).replace(/-/g, "/") : "") + (o.base.type === "EXTINTO" ? " · liquidado" : "");
+
 function declSugestao(f, assets) {
  if (ehTesouro(f.rfTipo)) return null;
  const inf = RF_IND[f.rfInd] || {}, b = semVencFim(tkNorm(f.ticker));
@@ -12024,22 +12042,28 @@ const TXT_DECL = "Para o mesmo título com outro vencimento, que o informe do ba
 
 function DeclaraJunto({asset: asset, ativos: ativos, cands: cands, dispatch: dispatch}) {
  const at = (ativos || []).find(x => x.id === asset.id) || asset;
- const pares = declPares(at, ativos), ids = pares.map(x => x.id);
- const fora = pares.filter(x => !cands.some(y => y.id === x.id));
+ const pares = declPares(at, ativos), fora = pares.filter(x => !(cands || []).some(y => y.id === x.id));
+ const juntos = (ativos || []).filter(x => x.id === at.id || pares.some(y => y.id === x.id));
+ const minha = pares.length ? juntos[0].id === at.id ? "Este é o primeiro" + _txtVinc(pares.length) : declRotulo({
+  base: juntos[0],
+  n: pares.length
+ }) : "";
+ const outras = declOpcoes((cands || []).filter(x => !pares.some(y => y.id === x.id)));
  return html`<div className="px-3 py-2 rounded-xl border bg-slate-50 border-slate-200 text-[11px] text-slate-500 space-y-2">
     <p className="font-bold text-slate-600">🔗 Declarar junto com</p>
     <select className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 bg-slate-50"
-      value=${ids[0] || ""} onChange=${e => dispatch({
+      value=${pares.length ? pares[0].id : ""} onChange=${e => dispatch({
   type: "DECL_JUNTO",
   id: at.id,
   com: e.target.value
  })}>
       <option value="">Sozinho</option>
-      ${fora.concat(cands).map(x => html`<option key=${x.id} value=${x.id}>${x.ticker}</option>`)}
+      ${pares.length ? html`<option value=${pares[0].id}>${minha}</option>` : null}
+      ${outras.map(o => html`<option key=${o.id} value=${o.id}>${declRotulo(o)}</option>`)}
     </select>
-    ${pares.length > 1 ? html`<p>No relatório sai junto com: <b>${pares.map(x => x.ticker).join(", ")}</b></p>` : null}
+    ${pares.length ? html`<p>Saem juntos no relatório (${juntos.length}): <b>${juntos.map(x => x.ticker).join(", ")}</b></p>` : null}
     ${fora.length ? html`<p className="font-bold text-amber-600">⚠️ ${fora.map(x => x.ticker).join(", ")}: tipo ou corretora diferente. No relatório sai separado.</p>` : null}
-    <p>${cands.length || pares.length ? TXT_DECL : "Nenhum outro título do mesmo tipo e corretora: sai sozinho na declaração."}</p>
+    <p>${(cands || []).length || pares.length ? TXT_DECL : "Nenhum outro título do mesmo tipo e corretora: sai sozinho na declaração."}</p>
   </div>`;
 }
 
@@ -12198,6 +12222,7 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
   const sug = fam && (TD_FAMILIAS.find(x => x.fam === fam) || {}).ind;
   setF(p => ({
    ...p,
+   rfJunto: undefined,
    rfTipo: v,
    rfIsento: !!RF_ISENTOS[v],
    rfInd: sug || p.rfInd
@@ -12245,24 +12270,28 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
   ticker: "",
   rfTipo: f.rfTipo
  }, ativos, null) : [];
- const sugDecl = isNew && isRF ? declSugestao(f, ativos) : null;
- const juntoOk = candDecl.some(x => x.id === f.rfJunto) ? f.rfJunto : "";
- const perguntaDecl = !!sugDecl && f.rfJunto === undefined;
- const declFld = !candDecl.length ? null : html`<div className="space-y-2">
-      <div>
-        <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Declarar junto com (IRPF)</label>
-        <select className=${I} value=${juntoOk} onChange=${e => s("rfJunto", e.target.value)}>
-          <option value="">Sozinho</option>
-          ${candDecl.map(x => html`<option key=${x.id} value=${x.id}>${x.ticker}</option>`)}
-        </select>
+ const sugDecl = candDecl.length ? declSugestao(f, ativos) : null;
+ const opDecl = declOpcoes(candDecl), ehSug = o => !!sugDecl && (o.id === sugDecl.id || !!sugDecl.rfDecl && o.base.rfDecl === sugDecl.rfDecl);
+ const opOrd = opDecl.filter(ehSug).concat(opDecl.filter(o => !ehSug(o)));
+ const juntoOk = opDecl.some(o => o.id === f.rfJunto) ? f.rfJunto : "";
+ const perguntaDecl = !ehTD && f.rfJunto === undefined && candDecl.some(x => x.type !== "EXTINTO");
+ const faltaDecl = f.rfJunto === null && opDecl.length > 0;
+ const BTD = "px-2 py-1 rounded-lg font-bold whitespace-nowrap ";
+ const declFld = !opDecl.length ? null : perguntaDecl ? html`<div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 leading-relaxed space-y-2">
+      <p>Você já tem <b>${f.rfTipo}</b> na carteira. No IRPF, este deve ser declarado junto com outro ${f.rfTipo}?</p>
+      <p>Diga Sim só se for o <b>mesmo título com outro vencimento</b>. Outro banco, outra taxa ou outro indexador: Não.</p>
+      <div className="flex items-center gap-2">
+        <button type="button" onClick=${() => s("rfJunto", opDecl.length === 1 ? opDecl[0].id : null)} className=${BTD + "bg-slate-700 text-white hover:bg-slate-800"}>Sim, escolher</button>
+        <button type="button" onClick=${() => s("rfJunto", "")} className=${BTD + "bg-white border border-slate-200 text-slate-500"}>Não, sozinho</button>
       </div>
-      ${perguntaDecl ? html`<div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 leading-relaxed space-y-2">
-        <p>Parece o mesmo título que <b>${sugDecl.ticker}</b> (mesmo tipo e taxa). Declarar junto?</p>
-        <div className="flex items-center gap-2">
-          <button type="button" onClick=${() => s("rfJunto", sugDecl.id)} className="px-2 py-1 rounded-lg font-bold whitespace-nowrap bg-slate-700 text-white hover:bg-slate-800">Sim, o mesmo título</button>
-          <button type="button" onClick=${() => s("rfJunto", "")} className="px-2 py-1 rounded-lg font-bold whitespace-nowrap bg-white border border-slate-200 text-slate-500">Não, é outro</button>
-        </div>
-      </div>` : html`<p className="text-[11px] text-slate-400">${TXT_DECL}</p>`}
+    </div>` : html`<div>
+      <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Declarar junto com (IRPF)</label>
+      <select className=${I} value=${faltaDecl ? "__falta" : juntoOk} onChange=${e => s("rfJunto", e.target.value === "__falta" ? null : e.target.value)}>
+        ${faltaDecl ? html`<option value="__falta">— escolha o título —</option>` : null}
+        <option value="">Sozinho</option>
+        ${opOrd.map(o => html`<option key=${o.id} value=${o.id}>${declRotulo(o)}</option>`)}
+      </select>
+      <p className="text-[11px] text-slate-400 mt-1">${TXT_DECL}</p>
     </div>`;
  const valTD = r2Excel((+f.qty || 0) * (+f.pu || 0));
  const LBLRF = "block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide";
@@ -12392,7 +12421,11 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
      return;
     }
     if (perguntaDecl) {
-     alert("Responda à pergunta em “Declarar junto com”: é o mesmo título que " + sugDecl.ticker + " ou é outro?");
+     alert("Responda se este " + f.rfTipo + " deve ser declarado junto com outro " + f.rfTipo + " (IRPF).");
+     return;
+    }
+    if (faltaDecl) {
+     alert("Escolha em “Declarar junto com” o título, ou “Sozinho”.");
      return;
     }
     onSave({
