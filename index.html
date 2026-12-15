@@ -5036,11 +5036,14 @@ function reducer(s, a) {
    return out;
   }
 
+ case "DECL_JUNTO":
+  return ligaDecl(s, a.id, a.com || "");
+
  case "ADD_ASSET":
   {
    if (a.p && a.p.ticker && ativoComTicker(a.p.ticker, s.assets)) return s;
    const id = novoId("a");
-   const {_firstOp: _firstOp, _pais: _pais, ...rest} = a.p;
+   const {_firstOp: _firstOp, _pais: _pais, _junto: _junto, ...rest} = a.p;
    const novo = {
     ...rest,
     id: id
@@ -5063,7 +5066,7 @@ function reducer(s, a) {
      opRf.qty = +_firstOp.qty;
      opRf.pu = +_firstOp.pu || 0;
     }
-    return {
+    const sN = {
      ...s,
      irpf: irpfN,
      assets: [ ...s.assets, novo ],
@@ -5072,6 +5075,7 @@ function reducer(s, a) {
       [novo.ticker]: [ ...(s.events || {})[novo.ticker] || [], opRf ]
      }
     };
+    return _junto ? ligaDecl(sN, id, _junto) : sN;
    }
    if (COM_OPS[novo.type] && novo.ticker && _firstOp) {
     const semTaxaB3 = novo.type === "ETF_IR" || novo.type === "ETF_US" || novo.type === "CRIPTO";
@@ -6097,7 +6101,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.6.1";
+const APP_VER = "v2.7.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -7796,6 +7800,17 @@ function posRfEmData(asset, state, dataISO) {
  };
 }
 
+const rfChaveDecl = (a, i) => [ a.rfDecl ? "g:" + a.rfDecl : "t:" + (a.id || a.ticker), String(a.rfTipo || "").trim(), String((i || {}).corretora || "").trim(), String((i || {}).cnpjCorr || "").trim() ].join("‖");
+
+const semVencFim = x => String(x || "").replace(/ (\d{2}\/)?([A-Z]{3}|\d{2})\/\d{2}$/, "");
+
+function rfTxtAportes(a, state, x, fim) {
+ const dt = d => fDate(d).replace(/-/g, "/");
+ const ap = (((state || {}).events || {})[a.ticker] || []).filter(e => e && e.tipo === "A" && String(e.data || "") <= fim).sort((p, q) => String(p.data).localeCompare(String(q.data)));
+ const soma = r2Excel(ap.reduce((t, e) => t + (+e.valor || 0), 0));
+ return ap.map(e => fBRL(+e.valor || 0) + " APLICADOS EM " + dt(e.data)).join(" + ") + (x.qtdAno > 0 ? " (" + fNumC(x.qtdAno, 2) + " UN)" : "") + (a.rfVenc ? ", VENC. " + dt(a.rfVenc) : "") + (Math.abs(soma - x.sitAno) > .01 ? ", SALDO " + fBRL(x.sitAno) : "");
+}
+
 function fichasBdRF(state, ano) {
  const fim = ano + "-12-31", fimAnt = ano - 1 + "-12-31";
  const gr = new Map;
@@ -7809,8 +7824,9 @@ function fichasBdRF(state, ano) {
   const pais = paisDoAtivo(a, i);
   const corr = String(i.corretora || "").trim();
   const cnpj = String(i.cnpjCorr || "").trim();
-  const k = [ corr, cnpj, gc.grupo, gc.codigo, pais ].join("‖");
+  const decl = rfChaveDecl(a, i), k = [ decl, gc.grupo, gc.codigo, pais ].join("‖");
   if (!gr.has(k)) gr.set(k, {
+   decl: decl,
    corretora: corr,
    cnpjCorr: cnpj,
    grupo: gc.grupo,
@@ -7828,25 +7844,31 @@ function fichasBdRF(state, ano) {
    qtdAnt: ant.qty,
    qtdAno: atu.qty,
    sitAnt: ant.aplic,
-   sitAno: atu.aplic
+   sitAno: atu.aplic,
+   ativo: a
   });
   g.sitAnt = r2Excel(g.sitAnt + ant.aplic);
   g.sitAno = r2Excel(g.sitAno + atu.aplic);
  });
  const lista = paisLista(state);
- return [ ...gr.values() ].sort((x, y) => (x.corretora || "￿").localeCompare(y.corretora || "￿", "pt-BR") || String(x.codigo).localeCompare(String(y.codigo), "pt-BR")).map(g => {
+ return [ ...gr.values() ].sort((x, y) => (x.corretora || "￿").localeCompare(y.corretora || "￿", "pt-BR") || String(x.codigo).localeCompare(String(y.codigo), "pt-BR") || String(x.itens[0].ticker).localeCompare(String(y.itens[0].ticker), "pt-BR")).map(g => {
   g.itens.sort((x, y) => String(x.ticker).localeCompare(String(y.ticker), "pt-BR"));
   const vivos = g.itens.filter(x => Math.abs(x.sitAno) > .004);
   const zerados = g.itens.filter(x => Math.abs(x.sitAno) <= .004);
   const parte = x => txtRFB(x.nome) + (x.qtdAno > 0 ? " (" + fNumC(x.qtdAno, 2) + " UN)" : "");
   const d = [];
-  if (vivos.length) d.push(vivos.map(parte).join("; "));
+  if (vivos.length && g.itens.length > 1) {
+   const nomes = vivos.map(x => semVencFim(txtRFB(x.nome))), um = nomes.every(n => n === nomes[0]);
+   const ap = vivos.map(x => txtRFB(rfTxtAportes(x.ativo, state, x, fim)));
+   d.push(um ? nomes[0] + ": " + ap.join("; ") : vivos.map((x, j) => txtRFB(x.nome) + ": " + ap[j]).join("; "));
+  } else if (vivos.length) d.push(vivos.map(parte).join("; "));
   if (zerados.length) d.push("RESGATADO NO ANO: " + zerados.map(x => txtRFB(x.nome)).join("; "));
   if (g.corretora) d.push("CUSTODIADO NA CORRETORA: " + txtRFB(g.corretora) + _sufCNPJ(g.cnpjCorr));
   d.push("VALOR DECLARADO PELO CUSTO DE AQUISICAO, SEM ATUALIZACAO PATRIMONIAL");
   const nomes = g.itens.map(x => x.ticker).join(" + ");
   return {
    ...g,
+   itens: g.itens.map(({ativo: ativo, ...x}) => x),
    ticker: g.corretora ? nomes + " · " + g.corretora : nomes,
    classe: "RENDA_FIXA",
    classeLbl: (AT.RENDA_FIXA || {}).label || "Renda Fixa",
@@ -7878,8 +7900,12 @@ function fichasRendRF(state, ano) {
   const cod = semCod ? "" : parseGrupoCod(cru).codigo || cru;
   const isento = rfEhIsento(a);
   const corr = String(i.corretora || "").trim(), cnpj = String(i.cnpjCorr || "").trim();
-  const k = [ semCod ? "@SEM" : cod, corr, cnpj ].join("‖");
+  const decl = rfChaveDecl({
+   ...a,
+   ticker: r.tk
+  }, i), k = [ decl, semCod ? "@SEM" : cod ].join("‖");
   if (!gr.has(k)) gr.set(k, {
+   decl: decl,
    codigo: cod,
    semCodigo: semCod,
    grupo: isento ? "IS" : "TE",
@@ -7901,7 +7927,7 @@ function fichasRendRF(state, ano) {
    liquido: +r.rendLiq || 0
   });
  });
- return [ ...gr.values() ].filter(g => Math.abs(g.valor) > .004).sort((x, y) => String(x.codigo).localeCompare(String(y.codigo), "pt-BR") || (x.corretora || "").localeCompare(y.corretora || "", "pt-BR")).map(g => ({
+ return [ ...gr.values() ].filter(g => Math.abs(g.valor) > .004).sort((x, y) => String(x.codigo).localeCompare(String(y.codigo), "pt-BR") || (x.corretora || "").localeCompare(y.corretora || "", "pt-BR") || String(x.itens[0].ticker).localeCompare(String(y.itens[0].ticker), "pt-BR")).map(g => ({
   ...g,
   rotulo: g.grupo === "IS" ? "Renda Fixa — isento" : "Renda Fixa",
   descricao: "RENDIMENTOS DE APLICACOES FINANCEIRAS DE RENDA FIXA"
@@ -7925,29 +7951,33 @@ function montaFichasIRPF(state, ano, cls, ativos, vendasTodas, soTicker) {
   } : state;
   const rend = fichasRendRF(st2, ano);
   const bds = fichasBdRF(st2, ano);
-  const daCorr = g => rend.filter(r => r.corretora === g.corretora);
-  const itens = bds.map(g => ({
-   meta: {
-    ticker: g.ticker,
-    classe: "RENDA_FIXA",
-    classeLbl: g.classeLbl,
-    tickers: g.tickers
-   },
-   bd: g,
-   tr: null,
-   isen: daCorr(g).filter(r => r.grupo === "IS"),
-   te: daCorr(g).filter(r => r.grupo === "TE")
-  }));
-  const cobertas = new Set(bds.map(g => g.corretora));
-  const orfas = [ ...new Set(rend.filter(r => !cobertas.has(r.corretora)).map(r => r.corretora)) ];
-  orfas.forEach(corr => {
-   const rs = rend.filter(r => r.corretora === corr);
+  const usados = new Set;
+  const itens = bds.map(g => {
+   const rs = rend.filter(r => r.decl === g.decl && !usados.has(r));
+   rs.forEach(r => usados.add(r));
+   return {
+    meta: {
+     ticker: g.ticker,
+     classe: "RENDA_FIXA",
+     classeLbl: g.classeLbl,
+     tickers: g.tickers
+    },
+    bd: g,
+    tr: null,
+    isen: rs.filter(r => r.grupo === "IS"),
+    te: rs.filter(r => r.grupo === "TE")
+   };
+  });
+  const soltos = rend.filter(r => !usados.has(r));
+  [ ...new Set(soltos.map(r => r.decl)) ].forEach(dk => {
+   const rs = soltos.filter(r => r.decl === dk);
+   const tks = [ ...new Set([].concat(...rs.map(r => r.itens.map(x => x.ticker)))) ];
    itens.push({
     meta: {
-     ticker: corr || "RENDA FIXA",
+     ticker: tks.join(" + ") + (rs[0].corretora ? " · " + rs[0].corretora : ""),
      classe: "RENDA_FIXA",
      classeLbl: (AT.RENDA_FIXA || {}).label || "Renda Fixa",
-     tickers: []
+     tickers: tks
     },
     bd: null,
     tr: null,
@@ -11755,6 +11785,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     ${tab === "irpf" ? html`<div className="space-y-3">
       <p className="text-xs text-slate-400">Informações para a Declaração de Imposto de Renda (IRPF)</p>
       ${ehRFcod ? html`<${RenomeiaTicker} asset=${asset} ativos=${state.assets} dispatch=${dispatch} onClose=${onClose}/>` : null}
+      ${ehRFcod ? html`<${DeclaraJunto} asset=${asset} ativos=${state.assets} cands=${declCandidatos(asset, state.assets, state.irpf)} dispatch=${dispatch}/>` : null}
       <div className="grid grid-cols-2 gap-3">
         ${campoIrpf("Nome do Ativo", html`<input className=${INP} value=${irpfData.nome || asset.name || ""} onInput=${e => dispatch({
   type: "UPD_IRPF",
@@ -11918,6 +11949,100 @@ function erroRenomear(para, asset, assets) {
  return ja ? "Já existe um ativo com o ticker “" + ja.ticker + "”. Cada ativo precisa de um ticker único." : "";
 }
 
+const _corrDecl = (irpf, tk) => {
+ const f = (irpf || {})[tk] || {};
+ return String(f.corretora || "").trim();
+};
+
+function declPares(asset, assets) {
+ return asset && asset.rfDecl ? (assets || []).filter(x => x && x.id !== asset.id && x.rfDecl === asset.rfDecl && clsEfetiva(x) === "RENDA_FIXA") : [];
+}
+
+function declCandidatos(asset, assets, irpf) {
+ const co = _corrDecl(irpf, asset.ticker), tp = String(asset.rfTipo || "").trim();
+ return (assets || []).filter(x => x && x.id !== asset.id && clsEfetiva(x) === "RENDA_FIXA" && String(x.rfTipo || "").trim() === tp && (c => !co || !c || c === co)(_corrDecl(irpf, x.ticker)));
+}
+
+function declSugestao(f, assets) {
+ if (ehTesouro(f.rfTipo)) return null;
+ const inf = RF_IND[f.rfInd] || {}, b = semVencFim(tkNorm(f.ticker));
+ const l = declCandidatos({
+  id: "",
+  ticker: "",
+  rfTipo: f.rfTipo
+ }, assets, null).filter(x => x.type !== "EXTINTO" && x.rfInd === f.rfInd && (!inf.pct || (+x.rfPct || 0) === (+f.rfPct || 0)) && (!inf.taxa || (+x.rfTaxa || 0) === (+f.rfTaxa || 0)));
+ return l.find(x => semVencFim(tkNorm(x.ticker)) === b) || l[0] || null;
+}
+
+function ligaDecl(s, id, com) {
+ const at = (s.assets || []).find(x => x.id === id);
+ if (!at || clsEfetiva(at) !== "RENDA_FIXA") return s;
+ const tira = x => {
+  const {rfDecl: rfDecl, ...r} = x;
+  return r;
+ };
+ const sai = as => {
+  const eram = declPares(at, as);
+  return as.map(x => x.id === id || eram.length === 1 && x.id === eram[0].id ? tira(x) : x);
+ };
+ if (!com) return at.rfDecl ? {
+  ...s,
+  assets: sai(s.assets)
+ } : s;
+ const alvo = declCandidatos(at, s.assets, s.irpf).find(x => x.id === com);
+ if (!alvo || at.rfDecl && alvo.rfDecl === at.rfDecl) return s;
+ const g = alvo.rfDecl || novoId("g");
+ const assets = (at.rfDecl ? sai(s.assets) : s.assets).map(x => x.id === id || x.id === com ? {
+  ...x,
+  rfDecl: g
+ } : x);
+ const ir = {
+  ...s.irpf || {}
+ }, fa = ir[at.ticker] || {}, fb = ir[alvo.ticker] || {};
+ const copia = (de, p) => ({
+  ...p,
+  corrId: de.corrId,
+  corretora: de.corretora,
+  cnpjCorr: de.cnpjCorr
+ });
+ let irpf = s.irpf;
+ if (!fa.corretora && fb.corretora) irpf = {
+  ...ir,
+  [at.ticker]: copia(fb, fa)
+ }; else if (fa.corretora && !fb.corretora) irpf = {
+  ...ir,
+  [alvo.ticker]: copia(fa, fb)
+ };
+ return {
+  ...s,
+  assets: assets,
+  irpf: irpf
+ };
+}
+
+const TXT_DECL = "Para o mesmo título com outro vencimento, que o informe do banco traz somado. Junta só no relatório do IRPF; na carteira continuam separados.";
+
+function DeclaraJunto({asset: asset, ativos: ativos, cands: cands, dispatch: dispatch}) {
+ const at = (ativos || []).find(x => x.id === asset.id) || asset;
+ const pares = declPares(at, ativos), ids = pares.map(x => x.id);
+ const fora = pares.filter(x => !cands.some(y => y.id === x.id));
+ return html`<div className="px-3 py-2 rounded-xl border bg-slate-50 border-slate-200 text-[11px] text-slate-500 space-y-2">
+    <p className="font-bold text-slate-600">🔗 Declarar junto com</p>
+    <select className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 bg-slate-50"
+      value=${ids[0] || ""} onChange=${e => dispatch({
+  type: "DECL_JUNTO",
+  id: at.id,
+  com: e.target.value
+ })}>
+      <option value="">Sozinho</option>
+      ${fora.concat(cands).map(x => html`<option key=${x.id} value=${x.id}>${x.ticker}</option>`)}
+    </select>
+    ${pares.length > 1 ? html`<p>No relatório sai junto com: <b>${pares.map(x => x.ticker).join(", ")}</b></p>` : null}
+    ${fora.length ? html`<p className="font-bold text-amber-600">⚠️ ${fora.map(x => x.ticker).join(", ")}: tipo ou corretora diferente. No relatório sai separado.</p>` : null}
+    <p>${cands.length || pares.length ? TXT_DECL : "Nenhum outro título do mesmo tipo e corretora: sai sozinho na declaração."}</p>
+  </div>`;
+}
+
 function RenomeiaTicker({asset: asset, ativos: ativos, dispatch: dispatch, onClose: onClose}) {
  const [novo, setNovo] = useState(null);
  const [erro, setErro] = useState("");
@@ -11972,7 +12097,7 @@ function avisoNovoRF(onOk, cor) {
     </div>
     <div className="flex items-start gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 leading-relaxed">
       <span className="flex-shrink-0">⚠️</span>
-      <span>Cada título precisa de um <b>ticker único</b>. Mesmo CDB com outro vencimento: acrescente o vencimento. Ex.: <b>CDB BTG 100% CDI DEZ/28</b> e <b>CDB BTG 100% CDI JAN/29</b>.</span>
+      <span>Cada título precisa de um <b>ticker único</b>. Mesmo CDB com outro vencimento: acrescente o vencimento. Ex.: <b>CDB BTG 100% CDI DEZ/28</b> e <b>CDB BTG 100% CDI JAN/29</b>. Se o informe do banco traz os dois somados, use <b>Declarar junto com</b> no cadastro.</span>
     </div>
     <p className="text-[11px] text-slate-400">O IR sai igual nos dois casos: cada aplicação tem o próprio prazo.</p>
     <button type="button" onClick=${onOk} className="w-full py-2 text-white rounded-xl text-sm font-semibold hover:opacity-90" style=${{
@@ -12115,6 +12240,30 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
  })()}
     </div>` : "";
  const ehTD = ehTesouro(f.rfTipo);
+ const candDecl = isNew && isRF ? declCandidatos({
+  id: "",
+  ticker: "",
+  rfTipo: f.rfTipo
+ }, ativos, null) : [];
+ const sugDecl = isNew && isRF ? declSugestao(f, ativos) : null;
+ const juntoOk = candDecl.some(x => x.id === f.rfJunto) ? f.rfJunto : "";
+ const perguntaDecl = !!sugDecl && f.rfJunto === undefined;
+ const declFld = !candDecl.length ? null : html`<div className="space-y-2">
+      <div>
+        <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Declarar junto com (IRPF)</label>
+        <select className=${I} value=${juntoOk} onChange=${e => s("rfJunto", e.target.value)}>
+          <option value="">Sozinho</option>
+          ${candDecl.map(x => html`<option key=${x.id} value=${x.id}>${x.ticker}</option>`)}
+        </select>
+      </div>
+      ${perguntaDecl ? html`<div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 leading-relaxed space-y-2">
+        <p>Parece o mesmo título que <b>${sugDecl.ticker}</b> (mesmo tipo e taxa). Declarar junto?</p>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick=${() => s("rfJunto", sugDecl.id)} className="px-2 py-1 rounded-lg font-bold whitespace-nowrap bg-slate-700 text-white hover:bg-slate-800">Sim, o mesmo título</button>
+          <button type="button" onClick=${() => s("rfJunto", "")} className="px-2 py-1 rounded-lg font-bold whitespace-nowrap bg-white border border-slate-200 text-slate-500">Não, é outro</button>
+        </div>
+      </div>` : html`<p className="text-[11px] text-slate-400">${TXT_DECL}</p>`}
+    </div>`;
  const valTD = r2Excel((+f.qty || 0) * (+f.pu || 0));
  const LBLRF = "block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide";
  const gridNovoRFTD = html`<div className="grid grid-cols-2 gap-3">
@@ -12242,8 +12391,15 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
      alert("O vencimento deve ser posterior à data da aplicação.");
      return;
     }
+    if (perguntaDecl) {
+     alert("Responda à pergunta em “Declarar junto com”: é o mesmo título que " + sugDecl.ticker + " ou é outro?");
+     return;
+    }
     onSave({
      ...rfBase,
+     ...juntoOk ? {
+      _junto: juntoOk
+     } : {},
      qty: 1,
      avgPx: vAplic,
      curPx: vAplic,
@@ -12358,6 +12514,7 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
     </div>
     ${setorOk ? null : notaSemSetor((AT[f.type] || {}).label || f.type, !setoresF.length, false)}
     ${paisFld}
+    ${declFld}
     ${isNew ? html`<${Fragment}>${gridNovo}
     ${cambioFld}
     ${limFld}
