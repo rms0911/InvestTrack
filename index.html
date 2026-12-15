@@ -6143,7 +6143,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.7.2";
+const APP_VER = "v2.7.3";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -7852,11 +7852,56 @@ function rfEmissor(a, state) {
 
 const semVencFim = x => String(x || "").replace(/ (\d{2}\/)?([A-Z]{3}|\d{2})\/\d{2}$/, "");
 
-function rfTxtAportes(a, state, x, fim) {
- const dt = d => fDate(d).replace(/-/g, "/");
- const ap = (((state || {}).events || {})[a.ticker] || []).filter(e => e && e.tipo === "A" && String(e.data || "") <= fim).sort((p, q) => String(p.data).localeCompare(String(q.data)));
- const soma = r2Excel(ap.reduce((t, e) => t + (+e.valor || 0), 0));
- return ap.map(e => fBRL(+e.valor || 0) + " APLICADOS EM " + dt(e.data)).join(" + ") + (x.qtdAno > 0 ? " (" + fNumC(x.qtdAno, 2) + " UN)" : "") + (a.rfVenc ? ", VENC. " + dt(a.rfVenc) : "") + (Math.abs(soma - x.sitAno) > .01 ? ", SALDO " + fBRL(x.sitAno) : "");
+const rfAportes = (a, state, fim) => (((state || {}).events || {})[a.ticker] || []).filter(e => e && e.tipo === "A" && String(e.data || "") <= fim).sort((p, q) => String(p.data).localeCompare(String(q.data)));
+
+const rfTemBaixa = (a, state, x, fim) => Math.abs(rfAportes(a, state, fim).reduce((t, e) => t + (+e.valor || 0), 0) - x.sitAno) > .01;
+
+const _dtBarra = d => fDate(d).replace(/-/g, "/"), _dtCurta = d => _dtBarra(d).replace(/\/\d{2}(\d{2})$/, "/$1");
+
+function rfTxtAportes(a, state, x, fim, curto) {
+ const un = x.qtdAno > 0 ? " (" + fNumC(x.qtdAno, 2) + " UN)" : "", baixa = rfTemBaixa(a, state, x, fim);
+ if (curto) return rfAportes(a, state, fim).map(e => fNumC(+e.valor || 0, 2) + " " + _dtCurta(e.data) + (a.rfVenc ? " A " + _dtCurta(a.rfVenc) : "")).join("; ") + un + (baixa ? " SALDO " + fNumC(x.sitAno, 2) : "");
+ return rfAportes(a, state, fim).map(e => fBRL(+e.valor || 0) + " APLICADOS EM " + _dtBarra(e.data)).join(" + ") + un + (a.rfVenc ? ", VENC. " + _dtBarra(a.rfVenc) : "") + (baixa ? ", SALDO " + fBRL(x.sitAno) : "");
+}
+
+const RFB_DISCRIM_MAX = 512;
+
+function rfDiscrim(g, state, fim) {
+ const vivos = g.itens.filter(x => Math.abs(x.sitAno) > .004), zerados = g.itens.filter(x => Math.abs(x.sitAno) <= .004);
+ const junto = vivos.length > 0 && g.itens.length > 1;
+ const bases = [ ...new Set(vivos.map(x => semVencFim(txtRFB(x.nome)))) ], um = bases.length === 1;
+ const ap = [].concat(...vivos.map(x => rfAportes(x.ativo, state, fim).map(e => ({
+  d: String(e.data || ""),
+  v: String(x.ativo.rfVenc || "")
+ }))));
+ const monta = (nivel, corta) => {
+  const d = [], nome = t => corta ? t.slice(0, Math.max(20, t.length - corta)).trim() : t;
+  if (junto && nivel === 2) {
+   const faixa = k => {
+    const l = ap.map(e => e[k]).filter(Boolean).sort();
+    return !l.length ? "" : l[0] === l[l.length - 1] ? _dtBarra(l[0]) : _dtBarra(l[0]) + " A " + _dtBarra(l[l.length - 1]);
+   };
+   const de = t => t.indexOf(" A ") > 0 ? "DE " + t : t, v = faixa("v"), un = vivos.reduce((t, x) => t + (+x.qtdAno || 0), 0);
+   d.push(nome(bases.join("; ")) + ": " + ap.length + " APLICACOES " + (faixa("d").indexOf(" A ") > 0 ? "" : "EM ") + de(faixa("d")) + (v ? ", VENC. " + de(v) : "") + (un > 0 ? ", " + fNumC(un, 2) + " UN" : "") + ", " + (vivos.some(x => rfTemBaixa(x.ativo, state, x, fim)) ? "SALDO " : "TOTAL ") + fBRL(g.sitAno));
+  } else if (junto && nivel === 1) {
+   const t = x => rfTxtAportes(x.ativo, state, x, fim, true), cab = ", " + ap.length + " APLICACOES (VALOR, DATA E VENC.): ";
+   d.push(um ? nome(bases[0]) + cab + vivos.map(t).join("; ") : ap.length + " APLICACOES (VALOR, DATA E VENC.): " + vivos.map(x => semVencFim(txtRFB(x.nome)) + " " + t(x)).join("; "));
+  } else if (junto) {
+   const t = x => rfTxtAportes(x.ativo, state, x, fim);
+   d.push(um ? bases[0] + ": " + vivos.map(t).join("; ") : vivos.map(x => txtRFB(x.nome) + ": " + t(x)).join("; "));
+  } else if (vivos.length) d.push(vivos.map(x => nome(txtRFB(x.nome)) + (x.qtdAno > 0 ? " (" + fNumC(x.qtdAno, 2) + " UN)" : "")).join("; "));
+  if (zerados.length) d.push("RESGATADO NO ANO: " + (nivel === 2 && zerados.length > 1 ? zerados.length + " TITULOS" : zerados.map(x => vivos.length ? txtRFB(x.nome) : nome(txtRFB(x.nome))).join("; ")));
+  if (g.emissor) d.push("EMISSOR CNPJ " + g.emissor);
+  if (g.corretora) d.push((nivel ? "CORRETORA: " : "CUSTODIADO NA CORRETORA: ") + txtRFB(g.corretora) + _sufCNPJ(g.cnpjCorr));
+  d.push(nivel ? "VALOR DE CUSTO" : "VALOR DECLARADO PELO CUSTO DE AQUISICAO, SEM ATUALIZACAO PATRIMONIAL");
+  return txtRFB(d.join(". ") + ".");
+ };
+ for (const n of [ 0, 1, 2 ]) {
+  const t = monta(n, 0);
+  if (t.length <= RFB_DISCRIM_MAX) return t;
+ }
+ const t = monta(2, 0);
+ return monta(2, t.length - RFB_DISCRIM_MAX).slice(0, RFB_DISCRIM_MAX);
 }
 
 function fichasBdRF(state, ano) {
@@ -7903,19 +7948,6 @@ function fichasBdRF(state, ano) {
  return [ ...gr.values() ].sort((x, y) => (x.corretora || "￿").localeCompare(y.corretora || "￿", "pt-BR") || String(x.codigo).localeCompare(String(y.codigo), "pt-BR") || String(x.itens[0].ticker).localeCompare(String(y.itens[0].ticker), "pt-BR")).map(g => {
   const t0 = x => ((state.events || {})[x.ticker] || []).filter(e => e && e.tipo === "A").map(e => String(e.data || "")).sort()[0] || "";
   g.itens.sort((x, y) => t0(x).localeCompare(t0(y)) || String(x.ativo.rfVenc || "").localeCompare(String(y.ativo.rfVenc || "")) || String(x.ticker).localeCompare(String(y.ticker), "pt-BR"));
-  const vivos = g.itens.filter(x => Math.abs(x.sitAno) > .004);
-  const zerados = g.itens.filter(x => Math.abs(x.sitAno) <= .004);
-  const parte = x => txtRFB(x.nome) + (x.qtdAno > 0 ? " (" + fNumC(x.qtdAno, 2) + " UN)" : "");
-  const d = [];
-  if (vivos.length && g.itens.length > 1) {
-   const nomes = vivos.map(x => semVencFim(txtRFB(x.nome))), um = nomes.every(n => n === nomes[0]);
-   const ap = vivos.map(x => txtRFB(rfTxtAportes(x.ativo, state, x, fim)));
-   d.push(um ? nomes[0] + ": " + ap.join("; ") : vivos.map((x, j) => txtRFB(x.nome) + ": " + ap[j]).join("; "));
-  } else if (vivos.length) d.push(vivos.map(parte).join("; "));
-  if (zerados.length) d.push("RESGATADO NO ANO: " + zerados.map(x => txtRFB(x.nome)).join("; "));
-  if (g.emissor) d.push("EMISSOR CNPJ " + g.emissor);
-  if (g.corretora) d.push("CUSTODIADO NA CORRETORA: " + txtRFB(g.corretora) + _sufCNPJ(g.cnpjCorr));
-  d.push("VALOR DECLARADO PELO CUSTO DE AQUISICAO, SEM ATUALIZACAO PATRIMONIAL");
   const nomes = g.itens.map(x => x.ticker).join(" + ");
   return {
    ...g,
@@ -7927,7 +7959,7 @@ function fichasBdRF(state, ano) {
    paisTxt: paisRotulo(g.pais, lista),
    extraLbl: g.emissor ? "CNPJ Emissor" : "CNPJ Corretora",
    extraVal: g.emissor || g.cnpjCorr,
-   discrim: d.join(". ") + ".",
+   discrim: rfDiscrim(g, state, fim),
    ano: ano,
    anoAnt: ano - 1,
    tickers: g.itens.map(x => x.ticker),
