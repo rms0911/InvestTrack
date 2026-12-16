@@ -6143,7 +6143,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.7.3";
+const APP_VER = "v2.7.4";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -6350,13 +6350,20 @@ const ADM_FII = {
  }
 };
 
-function CaixaAviso({titulo: titulo, children: children}) {
+const CAIXA_COR = {
+ ambar: [ "bg-amber-50 border-amber-200 text-amber-800", "text-amber-500" ],
+ roxo: [ "bg-violet-50 border-violet-200 text-violet-800", "text-violet-600" ],
+ cinza: [ "bg-slate-50 border-slate-200 text-slate-500", "text-slate-400" ]
+};
+
+function CaixaAviso({titulo: titulo, children: children, cor: cor}) {
  const [ab, setAb] = useState(false);
- return html`<div className="bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800 leading-relaxed">
+ const [cx, seta] = CAIXA_COR[cor] || CAIXA_COR.ambar;
+ return html`<div className=${"border rounded-xl text-[11px] leading-relaxed " + cx}>
     <button type="button" onClick=${() => setAb(v => !v)} aria-expanded=${ab}
       className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left font-bold">
       <span>${titulo}</span>
-      <span className="text-amber-500 flex-shrink-0 text-[10px]">${ab ? "▼ recolher" : "▶ expandir"}</span>
+      <span className=${"flex-shrink-0 text-[10px] " + seta}>${ab ? "▼ recolher" : "▶ expandir"}</span>
     </button>
     ${ab ? html`<div className="px-3 pb-3 space-y-1.5">${children}</div>` : null}
   </div>`;
@@ -10971,7 +10978,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
       é o que <b>sobrou</b> em carteira — é este o valor de Bens e Direitos. O rendimento dos resgates
       já saiu tributado na data de cada um e aparece em <b>Rendimentos</b>, no ano em que o dinheiro entrou.</p>` : null}
     <p className="px-3 py-2 text-[10px] text-slate-400 border-t border-slate-50">
-      Bens e Direitos usa o <b>saldo em 31/12</b>, pelo <b>valor investido</b>; a linha de rendimento usa o
+      Bens e Direitos usa o <b>saldo em 31/12</b>, pelo <b>valor investido</b>; a linha de rendimento usa o${" "}
       <b>ganho do ano</b>. Ajuste o período no cálculo do título se precisar de outra data de corte.</p>
     ${rfPos.custodia > 0 ? html`<p className="px-3 py-2 text-[10px] text-slate-400 border-t border-slate-50">
       Custódia da B3 de <b>${fPctAbs(rfPos.custTaxa)} a.a.</b> provisionada dia a dia sobre o valor bruto${rfPos.ehSelic && rfPos.custIsencao > 0 ? rfPos.compartIsen ? html`<${Fragment}>, com <b>${fBRL(rfPos.custIsenCota)}</b> de isenção — a parte deste título nos <b>${fBRL(rfPos.custIsencao)}</b> que o CPF tem direito, rateada entre os Tesouro Selic da carteira</${Fragment}>` : html`<${Fragment}>, com os primeiros <b>${fBRL(rfPos.custIsencao)}</b> isentos por ser Tesouro Selic</${Fragment}>` : ""}.
@@ -11068,6 +11075,10 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     ${b("valor investido")} (custo de aquisição) em 31/12, ${b("não")} o valor de mercado
     nem o bruto atualizado. Renda Fixa não sofre atualização patrimonial: o saldo só muda
     quando entra aporte ou sai resgate.</p>
+    <p>O CNPJ da ficha é o do ${b("emissor")}: o banco que emitiu o título, que pode não ser a
+    corretora. Ele está no comprovante da aplicação e se preenche em ${b("CNPJ Emissor")}, nesta
+    aba. Na discriminação saem os dois, o do emissor e o da corretora. No ${b("Tesouro Direto")},${" "}
+    a ficha usa o CNPJ da corretora.</p>
     ${rfGr.bd.map(rfLinhaCod)}
     ${rfNadaBD}
 
@@ -11963,7 +11974,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
            ${listaPais.some(x => String(x.cod) === String(paisAtivo)) ? null : html`<option value=${paisAtivo}>${paisAtivo}</option>`}
          </select>`)}
       </div>
-            ${ehRFcod && !ehTesouro(asset.rfTipo) ? html`<p className="text-[11px] text-slate-500">${rfEmissor(asset, state) ? "CNPJ Emissor: o banco que emitiu o título (está no comprovante da aplicação). Vai na ficha de Bens e Direitos; na discriminação saem o dele e o da corretora." : "⚠️ Falta o CNPJ Emissor (está no comprovante da aplicação). Sem ele, a ficha sai com o CNPJ da corretora."}</p>` : null}
+            ${ehRFcod && !ehTesouro(asset.rfTipo) && !rfEmissor(asset, state) ? html`<p className="text-[11px] font-bold text-amber-600">⚠️ Falta o CNPJ Emissor (está no comprovante da aplicação). Sem ele, a ficha sai com o CNPJ da corretora.</p>` : null}
       <div className="grid grid-cols-2 gap-3">
           ${campoIrpf("Setor", html`<select className=${INP} value=${setorVivo}
              onChange=${e => mudaClassif({
@@ -11981,11 +11992,13 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
            </select>`)}
       </div>
       ${setorVivo ? null : notaSemSetor((AT[clsEfetiva(ativoVivo)] || {}).label || clsEfetiva(ativoVivo), !setoresM.length, true)}
-      <p className="text-[10px] text-slate-400">Campos cadastrais — gravados na hora, sem botão salvar. Não entram em nenhum cálculo, por isso continuam editáveis mesmo em ativo liquidado.${" "}
-        ${ehRFcod ? html`<${Fragment}>O <b>Código IRPF</b> vem de <b>${CAMINHO_COD_IRPF_RF}</b> e é resolvido pelo <b>Tipo</b> do título — em Renda Fixa a ficha muda de um papel para outro, então o código é do tipo, não da classe.</${Fragment}>` : html`<${Fragment}>O <b>Código IRPF</b> é a exceção: ele vem de <b>${CAMINHO_COD_IRPF}</b> e vale para a classe inteira, então se edita lá — e uma vez só.</${Fragment}>`}
-        ${" "}A <b>Corretora</b> se escolhe da lista de <b>${CAMINHO_CORR}</b>, e o <b>CNPJ</b> dela vem junto — por isso não se digita aqui: corrigiu lá, corrige em todos os ativos.
-        ${" "}O <b>País</b> começa no padrão da classe e só passa a ser gravado quando você trocar; a lista sai de <b>${CAMINHO_PAIS_IRPF}</b>.
-        ${" "}<b>Setor</b> e <b>Perfil</b> mudam só a classificação — Dashboard e Relatórios se refazem na hora, e quantidade, preço médio, operações e proventos não são tocados; as listas saem de <b>${CAMINHO_CLASSIF}</b>.</p>
+      <${CaixaAviso} cor="roxo" titulo="🗂️ Campos cadastrais">
+        <p>São gravados na hora, sem botão salvar. Não entram em nenhum cálculo, por isso continuam editáveis mesmo em ativo liquidado.</p>
+        ${ehRFcod ? html`<p>• O <b>Código IRPF</b> vem de <b>${CAMINHO_COD_IRPF_RF}</b> e é resolvido pelo <b>Tipo</b> do título — em Renda Fixa a ficha muda de um papel para outro, então o código é do tipo, não da classe.</p>` : html`<p>• O <b>Código IRPF</b> é a exceção: ele vem de <b>${CAMINHO_COD_IRPF}</b> e vale para a classe inteira, então se edita lá — e uma vez só.</p>`}
+        <p>• A <b>Corretora</b> se escolhe da lista de <b>${CAMINHO_CORR}</b>, e o <b>CNPJ</b> dela vem junto — por isso não se digita aqui: corrigiu lá, corrige em todos os ativos.</p>
+        <p>• O <b>País</b> começa no padrão da classe e só passa a ser gravado quando você trocar; a lista sai de <b>${CAMINHO_PAIS_IRPF}</b>.</p>
+        <p>• <b>Setor</b> e <b>Perfil</b> mudam só a classificação — Dashboard e Relatórios se refazem na hora, e quantidade, preço médio, operações e proventos não são tocados; as listas saem de <b>${CAMINHO_CLASSIF}</b>.</p>
+      <//>
       ${isAluguel || isRF ? null : irpfResumo}
       ${filtroIrpf}
       ${irpfTabela}
@@ -12162,8 +12175,7 @@ function DeclaraJunto({asset: asset, ativos: ativos, cands: cands, dispatch: dis
   n: pares.length
  }) : "";
  const outras = declOpcoes((cands || []).filter(x => !pares.some(y => y.id === x.id)));
- return html`<div className="px-3 py-2 rounded-xl border bg-slate-50 border-slate-200 text-[11px] text-slate-500 space-y-2">
-    <p className="font-bold text-slate-600">🔗 Declarar junto com</p>
+ return html`<${CaixaAviso} cor="cinza" titulo=${"🔗 Declarar junto com" + (pares.length ? " · " + juntos.length + " títulos juntos" : "") + (fora.length ? " · ⚠️ conferir" : "")}>
     <select className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 bg-slate-50"
       value=${pares.length ? pares[0].id : ""} onChange=${e => dispatch({
   type: "DECL_JUNTO",
@@ -12177,7 +12189,7 @@ function DeclaraJunto({asset: asset, ativos: ativos, cands: cands, dispatch: dis
     ${pares.length ? html`<p>Saem juntos no relatório (${juntos.length}): <b>${juntos.map(x => x.ticker).join(", ")}</b></p>` : null}
     ${fora.length ? html`<p className="font-bold text-amber-600">⚠️ ${fora.map(x => x.ticker).join(", ")}: tipo, corretora ou CNPJ do emissor diferente. No relatório sai separado.</p>` : null}
     <p>${(cands || []).length || pares.length ? TXT_DECL : "Nenhum outro título do mesmo tipo, corretora e emissor: sai sozinho na declaração."}</p>
-  </div>`;
+  </${CaixaAviso}>`;
 }
 
 function RenomeiaTicker({asset: asset, ativos: ativos, dispatch: dispatch, onClose: onClose}) {
