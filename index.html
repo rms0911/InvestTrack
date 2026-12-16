@@ -6143,7 +6143,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.7.4";
+const APP_VER = "v2.8.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -19745,7 +19745,7 @@ function simTemAlgo(p) {
  if (!p) return false;
  if (Array.isArray(p.novos) && p.novos.length) return true;
  if (p.lims && typeof p.lims === "object" && Object.keys(p.lims).length) return true;
- if (p.sims && typeof p.sims === "object" && Object.values(p.sims).some(x => x && (naoNeg(x.qty) > 0 || x.px !== undefined && x.px !== ""))) return true;
+ if (p.sims && typeof p.sims === "object" && Object.values(p.sims).some(x => x && (simQtd(null, x.qty) !== 0 || x.px !== undefined && x.px !== ""))) return true;
  return naoNeg(numBR(p.usd)) > 0;
 }
 
@@ -19879,6 +19879,49 @@ const naoNeg = n => {
  const x = +n;
  return isFinite(x) && x > 0 ? x : 0;
 };
+
+const bloqueiaExp = e => {
+ if (e && e.key !== "-" && TECLAS_NEG[e.key] && e.preventDefault) e.preventDefault();
+};
+
+function aceitaQtd(e, anterior, soCompra) {
+ if (soCompra) return aceitaNaoNeg(e, anterior);
+ const cru = String(e && e.target ? e.target.value : ""), v = cru.replace(/[−–]/g, "-");
+ if (v.lastIndexOf("-") > 0) {
+  e.target.value = anterior == null ? "" : String(anterior);
+  return null;
+ }
+ return v;
+}
+
+const simQtd = (a, txt) => {
+ const x = +txt;
+ return !isFinite(x) ? 0 : x < 0 && a && a._novo ? 0 : x;
+};
+
+const simTrocaSinal = txt => {
+ const v = String(txt == null ? "" : txt);
+ return v.charAt(0) === "-" ? v.slice(1) : +v ? "-" + v : v;
+};
+
+function simVenda(q, px, r, est, valBRL) {
+ if (est == null) {
+  const pede = q * px * r, v = Math.min(pede, valBRL);
+  return {
+   qV: q,
+   bruto: v,
+   frac: valBRL > 0 ? v / valBRL : 0,
+   excede: pede > valBRL + .005
+  };
+ }
+ const e = naoNeg(est), qV = Math.min(q, e);
+ return {
+  qV: qV,
+  bruto: qV * px * r,
+  frac: e > 0 ? qV / e : 0,
+  excede: q > e + 1e-9
+ };
+}
 
 function numBR(txt) {
  const s = String(txt == null ? "" : txt).replace(/\s/g, "").replace(",", ".");
@@ -20042,7 +20085,7 @@ function simAlteracoes(todos, sims, lims, pads, usdAlt, desc) {
  (todos || []).forEach(a => {
   if (!a) return;
   const sv = (sims || {})[a.id] || {};
-  const q = naoNeg(sv.qty) > 0;
+  const q = simQtd(a, sv.qty) !== 0;
   const p = !a._novo && simPxAlterado(sv.px, (pads || {})[a.id]);
   const l = !a._novo && (simLimAlterado(lims, a) || (((desc || {}).d || {})[a.id] || 0) > 1e-12);
   const u = !!usdAlt && (AT[a.type] || {}).cur === "USD";
@@ -20313,7 +20356,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
  };
  const portNow = useMemo(() => assets.reduce((s, a) => s + a.qty * a.curPx * (rSim[AT[a.type]?.cur] || 1), 0), [ assets, rSim ]);
  const calc = useMemo(() => {
-  let extra = 0;
+  let extra = 0, vendas = 0, saiu = 0;
   const byA = {};
   todos.forEach(a => {
    const s = sims[a.id] || {};
@@ -20324,21 +20367,32 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
    const rfPuAtual = rfPorQtd ? a.curPx / rfQtd : a.curPx;
    const rfPuMed = rfPorQtd ? a.avgPx / rfQtd : a.avgPx;
    const pxPad = ehRFsim ? rfPuAtual : a.curPx;
-   const qB = naoNeg(s.qty), pB = naoNeg(s.px !== undefined ? s.px : pxPad);
+   const qS = simQtd(a, s.qty);
+   const qB = naoNeg(qS), pB = naoNeg(s.px !== undefined ? s.px : pxPad);
    const r = rSim[AT[a.type]?.cur] || 1, cost = qB * pB * r;
    extra += cost;
    const invBRL = a._novo ? 0 : aplicadoBRL(a, rSim);
    const valBRL = a.qty * a.curPx * r;
-   const newInvBRL = invBRL + cost;
-   const newValBRL = ehRFsim ? valBRL + cost : (a.qty + qB) * a.curPx * r;
-   const rfNovaQtd = rfPorQtd ? rfQtd + qB : 0;
-   const rfNovoPM = rfPorQtd ? rfNovaQtd > 0 ? (a.avgPx + qB * pB) / rfNovaQtd : rfPuMed : a.avgPx + cost;
+   const vd = qS < 0 ? simVenda(-qS, pB, r, ehRFsim ? rfPorQtd ? rfQtd : null : a.qty, valBRL) : null;
+   const fica = vd ? 1 - vd.frac : 1, qV = vd ? vd.qV : 0;
+   const newInvBRL = invBRL * fica + cost;
+   const newValBRL = vd ? valBRL * fica : ehRFsim ? valBRL + cost : (a.qty + qB) * a.curPx * r;
+   if (vd) {
+    vendas += vd.bruto;
+    saiu += valBRL - newValBRL;
+   }
+   const rfNovaQtd = rfPorQtd ? rfQtd + qB - qV : 0;
+   const rfNovoPM = vd ? rfPorQtd ? rfPuMed : a.avgPx * fica : rfPorQtd ? rfNovaQtd > 0 ? (a.avgPx + qB * pB) / rfNovaQtd : rfPuMed : a.avgPx + cost;
    byA[a.id] = {
     qB: qB,
     pB: pB,
     pxPad: pxPad,
     cost: cost,
-    newQty: a.qty + qB,
+    newQty: a.qty + qB - (ehRFsim ? 0 : qV),
+    qV: qV,
+    venda: vd ? vd.bruto : 0,
+    excede: !!vd && vd.excede,
+    zera: !!vd && vd.frac >= 1,
     ehRF: ehRFsim,
     rfPorQtd: rfPorQtd,
     rfQtd: rfQtd,
@@ -20360,7 +20414,8 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
   return {
    byA: byA,
    extra: extra,
-   newPort: portNow + extra
+   vendas: vendas,
+   newPort: portNow + extra - saiu
   };
  }, [ todos, sims, rSim, portNow ]);
  const porInv = basePeso === "investido";
@@ -20380,7 +20435,9 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
  const fechTxt = fech.ok ? "✓ fecha em " + metaTxt : fech.dif < 0 ? "faltam " + difPP.toFixed(1) + " pp para " + metaTxt : difPP.toFixed(1) + " pp acima de " + metaTxt;
  const fechNota = elUnica !== null ? "elasticidade " + fElast(elUnica) + "%" : "elasticidades por classe · os alvos somam " + fPctAbs(fech.somaAlvo);
  const dicaFech = "Σ dos limites de todas as classes: " + fPctAbs(fech.soma) + ". Ela deve fechar em " + metaTxt + (elUnica !== null ? " = 100% × (1 + " + fElast(elUnica) + "% de elasticidade)" : " — com elasticidades diferentes, é onde os alvos somam 100%") + ". A soma dos pesos fecha sempre em 100%. Ajuste os limites na coluna Limite %; a elasticidade fica em " + CAMINHO_ELAST + ".";
- const hasAny = Object.values(sims).some(s => naoNeg(s && s.qty) > 0);
+ const linhasCalc = Object.values(calc.byA);
+ const temCompra = linhasCalc.some(x => x.qB > 0), temVenda = linhasCalc.some(x => x.qV > 0);
+ const hasAny = temCompra || temVenda;
  const usdAlt = usdNum > 0 && Math.abs(usdNum - usdAtual) > 1e-9;
  const pads = {};
  todos.forEach(a => {
@@ -20533,8 +20590,8 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
     <div className="it-sticky-topo sticky top-0 z-40 bg-slate-50 -mx-6 px-6 -mt-6 pt-7 pb-3 space-y-2.5 border-b border-slate-100">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h2 className="text-2xl font-black text-slate-800 tracking-tight">Simulação de Compras</h2>
-          <p className="text-xs text-slate-400">Preencha as colunas <span className="text-blue-500 font-bold">azuis</span> · ajuste o <span className="text-amber-600 font-bold">limite de risco</span> · o portfólio atualiza em tempo real</p>
+          <h2 className="text-2xl font-black text-slate-800 tracking-tight">Simulação Compra/Venda</h2>
+          <p className="text-xs text-slate-400">Preencha as colunas <span className="text-blue-500 font-bold">azuis</span> (quantidade com <b>−</b> é venda) · ajuste o <span className="text-amber-600 font-bold">limite de risco</span> · o portfólio atualiza em tempo real</p>
         </div>
         <div className="flex items-center gap-2">
           ${emSim && html`<button onClick=${limpaTudo} title="Limpar a simulação inteira (o caixa inicial fica)"
@@ -20550,7 +20607,8 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
         <span className="text-slate-400">Investido <b className="text-slate-600 tabular-nums">${fBRL(invNow)}</b></span>
         <span className="text-slate-400">Patrimônio <b className="text-slate-800 tabular-nums">${fBRL(portNow)}</b></span>
         <span className=${"font-bold tabular-nums " + corLP}>${fBRL(lpNow)} · ${fPctAbs(lpPctNow)}</span>
-        ${hasAny && html`<span className="text-emerald-600 font-bold tabular-nums">+ ${fBRL(calc.extra)} a investir</span>`}
+        ${temCompra && html`<span className="text-emerald-600 font-bold tabular-nums">+ ${fBRL(calc.extra)} a investir</span>`}
+        ${temVenda && html`<span className="text-red-600 font-bold tabular-nums">− ${fBRL(calc.vendas)} a vender</span>`}
       </div>`}
 
       <div style=${{
@@ -20572,9 +20630,11 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
           <p className=${"text-[11px] font-bold " + corLP}>${fPctAbs(lpPctNow)} sobre o investido</p>
         </${Card}>
         <${Card} className="p-3.5">
-          <p className="text-[11px] text-slate-400 uppercase tracking-widest font-semibold">Estimado Pós-Compra</p>
+          <p className="text-[11px] text-slate-400 uppercase tracking-widest font-semibold">Estimado Final</p>
           <p className=${"text-lg font-black mt-1 tabular-nums " + (hasAny ? "text-emerald-600" : "text-slate-300")}>${fBRL(calc.newPort)}</p>
-          <p className=${"text-[11px] font-semibold " + (hasAny ? "text-emerald-500" : "text-slate-300")}>${hasAny ? "+ " + fBRL(calc.extra) + " a investir" : "nenhuma compra simulada"}</p>
+          ${!hasAny && html`<p className="text-[11px] font-semibold text-slate-300">nenhuma operação simulada</p>`}
+          ${temCompra && html`<p className="text-[11px] font-semibold text-emerald-500">${"+ " + fBRL(calc.extra) + " a investir"}</p>`}
+          ${temVenda && html`<p className="text-[11px] font-semibold text-rose-500">${"− " + fBRL(calc.vendas) + " a vender"}</p>`}
         </${Card}>
       </div>
 
@@ -20619,9 +20679,18 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
         </div>
 
         <div className="border rounded-xl px-3.5 py-3 flex flex-col justify-center" style=${strCx}>
-          <p className="text-[11px] text-slate-400 uppercase tracking-widest font-semibold">💰 A Investir</p>
-          <p className=${"text-lg font-black mt-1 tabular-nums " + (hasAny ? "text-blue-600" : "text-slate-300")}>${fBRL(calc.extra)}</p>
-          ${cxCaixaFim}
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] text-slate-400 uppercase tracking-widest font-semibold">💰 A Investir</p>
+              <p className=${"text-lg font-black mt-1 tabular-nums " + (temCompra ? "text-blue-600" : "text-slate-300")}>${fBRL(calc.extra)}</p>
+              ${cxCaixaFim}
+            </div>
+            <div className="text-right" title="O valor das vendas fica à parte: não volta para o caixa nem abate as compras">
+              <p className="text-[11px] text-slate-400 uppercase tracking-widest font-semibold">💸 A Vender</p>
+              <p className=${"text-lg font-black mt-1 tabular-nums " + (temVenda ? "text-red-600" : "text-slate-300")}>${fBRL(calc.vendas)}</p>
+              <p className="text-[11px] text-slate-300 font-semibold">não entra no caixa</p>
+            </div>
+          </div>
           ${cxRodape}
         </div>
       </div>
@@ -20650,6 +20719,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
   const clsInv = grp.reduce((s, a) => s + (+(calc.byA[a.id] || {}).invBRL || 0), 0);
   const clsCur = grp.reduce((s, a) => s + (+(calc.byA[a.id] || {}).valBRL || 0), 0);
   const clsCusto = grp.reduce((s, a) => s + (+(calc.byA[a.id] || {}).cost || 0), 0);
+  const clsVenda = grp.reduce((s, a) => s + (+(calc.byA[a.id] || {}).venda || 0), 0);
   const clsLP = clsCur - clsInv;
   const clsLPPct = clsInv ? clsLP / clsInv : 0;
   const corCls = clsLP >= 0 ? "#059669" : "#dc2626";
@@ -20703,6 +20773,10 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
               <span className="text-[9px] font-bold text-blue-400 uppercase tracking-wide">A Investir</span>
               <span className="text-xs font-black text-blue-600 tabular-nums">${fBRL(clsCusto)}</span>
             </div>`}
+            ${clsVenda > 0 && html`<div className="flex flex-col leading-tight flex-shrink-0">
+              <span className="text-[9px] font-bold text-rose-400 uppercase tracking-wide">A Vender</span>
+              <span className="text-xs font-black text-red-600 tabular-nums">${fBRL(clsVenda)}</span>
+            </div>`}
           </div>
           ${somaLim > 0 && html`<div className="flex items-center gap-1.5 ml-3 flex-shrink-0" title=${dicaCls}>
             <${BarraRisco} sinal=${avgSig} largura=${"64px"} marca=${mCls}/>
@@ -20729,12 +20803,12 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
                 <th className="px-3 py-2 text-xs font-bold text-slate-400 uppercase text-right">P.Médio</th>
                 <th className="px-3 py-2 text-xs font-bold text-slate-400 uppercase text-right">Lucro/Prejuízo</th>
                 <th className="px-3 py-2 text-xs font-bold text-slate-400 uppercase text-right">%L/P</th>
-                <th className="px-2 py-2 text-xs font-bold text-blue-500 uppercase text-right bg-blue-50/60">Comprar Qtd</th>
+                <th className="px-2 py-2 text-xs font-bold text-blue-500 uppercase text-right bg-blue-50/60" title="Positivo compra, negativo (−) vende. Título sem quantidade, como CDB: use 1 ou −1 e ponha o valor no Preço">Qtd (+/−)</th>
                 <th className="px-2 py-2 text-xs font-bold text-blue-500 uppercase text-right bg-blue-50/60">Preço (${T.cur})</th>
                 <th className="px-3 py-2 text-xs font-bold text-slate-400 uppercase text-right">Novo P.M.</th>
                 <th className="px-3 py-2 text-xs font-bold text-slate-400 uppercase text-right">Nova Qtd</th>
-                <th className="px-3 py-2 text-xs font-bold text-slate-400 uppercase text-right">Custo</th>
-                <th className="px-3 py-2 text-xs font-bold text-slate-400 uppercase text-right">% da Compra</th>
+                <th className="px-3 py-2 text-xs font-bold text-slate-400 uppercase text-right" title="Compra ou venda em R$ (quantidade × preço)">Valor</th>
+                <th className="px-3 py-2 text-xs font-bold text-slate-400 uppercase text-right" title="Fatia no total das compras ou no total das vendas">% Compra/Venda</th>
                 <th className="px-3 py-2 text-xs font-bold text-slate-400 uppercase text-right" title=${dicaPeso}>Peso Atual</th>
                 <th className="px-3 py-2 text-xs font-bold text-slate-400 uppercase text-right" title=${dicaPeso}>Peso Novo</th>
                 <th className="px-2 py-2 text-xs font-bold text-amber-600 uppercase text-right bg-amber-50/60"
@@ -20763,16 +20837,20 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
    const novo = !!a._novo;
    const traco = html`<span className="text-slate-300" title="Fora da carteira — só na simulação">—</span>`;
    const sc = sinalColor(sig);
-   const hasSim = naoNeg(s.qty) > 0;
+   const vende = (r.qV || 0) > 0 || !!r.excede;
+   const hasSim = (r.qB || 0) > 0 || vende;
+   const corOp = vende ? "text-red-600" : "text-blue-700";
+   const semQtd = r.ehRF && !r.rfPorQtd;
+   const temTxt = semQtd ? fBRL(r.valBRL) : tk === "CRIPTO" ? fNum8(a.qty) : r.ehRF ? fNum2(r.rfQtd) : fNum(a.qty);
    const corLp = r.lp >= 0 ? "#059669" : "#dc2626";
    const corLpN = r.newLp >= 0 ? "#059669" : "#dc2626";
    const autoAj = !novo && (desc.d[a.id] || 0) > 1e-12;
    const limTxt = !autoAj && limDraft[a.id] !== undefined ? limDraft[a.id] : lim ? +(lim * 100).toFixed(4) : "";
    const alvoA = alvoRisco(lim, eCls);
    const dicaLim = "Limite de risco: teto aceito para o ativo. " + (eCls > 0 ? "Com elasticidade de " + fElast(eCls) + "% em " + T.label + ", a posição pretendida é o limite ÷ (1 + " + fElast(eCls) + "%) — " : "Sem elasticidade (0%) em " + T.label + ", a posição pretendida é o próprio limite — ") + (lim ? fPctAbs(lim) + " de teto = " + fPctAbs(alvoA) + " de alvo." : "defina um valor.");
-   const pctCompra = calc.extra > 0 ? r.cost / calc.extra : 0;
+   const pctCompra = vende ? calc.vendas > 0 ? r.venda / calc.vendas : 0 : calc.extra > 0 ? r.cost / calc.extra : 0;
    const pctCaixa = caixaNum > 0 ? r.cost / caixaNum : 0;
-   return html`<tr key=${a.id} className=${"hover:bg-slate-50 " + (hasSim ? "bg-blue-50/20" : "")}>
+   return html`<tr key=${a.id} className=${"hover:bg-slate-50 " + (vende ? "bg-red-50" : hasSim ? "bg-blue-50/20" : "")}>
                   <td className="px-3 py-2.5" style=${novo ? {
     borderLeft: "4px solid " + COR_SIM_NOVO
    } : null}>
@@ -20804,15 +20882,25 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
     color: corLpN
    }}>→ ${fPctAbs(r.newLpPct)}</span>`}</${Fragment}>`}
                   </td>
-                  <td className="px-2 py-2 bg-blue-50/30 text-right">
-                    <input type="number" step=${tk === "CRIPTO" ? "0.00000001" : novo && tk === "RENDA_FIXA" ? "any" : "1"} min="0" value=${s.qty || ""} placeholder="0"
-                      onKeyDown=${bloqueiaNeg} onInput=${e => {
-    const v = aceitaNaoNeg(e, s.qty || "");
+                  <td className="px-2 py-2 bg-blue-50/30 text-right whitespace-nowrap">
+                    ${!novo && html`<button type="button" disabled=${!+s.qty} onClick=${() => setV(a.id, "qty", simTrocaSinal(s.qty))}
+                      title="Trocar entre compra (+) e venda (−)" aria-label=${"Trocar o sinal da quantidade de " + a.ticker}
+                      className=${"mr-1 px-2 py-1.5 rounded-lg text-xs font-bold border border-slate-200 bg-white " + (+s.qty ? vende ? "text-red-600" : "text-blue-600" : "text-slate-300")}>±</button>`}
+                    <input type="number" step=${tk === "CRIPTO" ? "0.00000001" : novo && tk === "RENDA_FIXA" ? "any" : "1"} value=${s.qty || ""} placeholder="0"
+                      onKeyDown=${novo ? bloqueiaNeg : bloqueiaExp} onInput=${e => {
+    const v = aceitaQtd(e, s.qty || "", novo);
     if (v !== null) setV(a.id, "qty", v);
    }} className=${INP} style=${{
     width: tk === "CRIPTO" ? "100px" : "72px",
-    display: "inline-block"
+    display: "inline-block",
+    ...r.excede ? {
+     borderColor: "#dc2626",
+     color: "#dc2626"
+    } : vende ? {
+     color: "#dc2626"
+    } : {}
    }}/>
+                    ${r.excede && html`<span className="block text-[10px] font-bold text-red-600" title="A conta usa a venda total do que você tem">⚠ você tem ${temTxt}</span>`}
                   </td>
                   <td className="px-2 py-2 bg-blue-50/30 text-right">
                     <input type="number" step="0.01" min="0"
@@ -20826,17 +20914,17 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
    }}/>
                   </td>
                   <td className="px-3 py-2.5 text-right text-sm tabular-nums">
-                    ${hasSim ? html`<span className="font-bold text-blue-700">${fCur(r.ehRF ? r.rfNovoPM : r.newPM, T.cur)}</span>` : html`<span className="text-slate-300">${fCur(r.ehRF ? r.rfPuMed : a.avgPx, T.cur)}</span>`}
+                    ${r.zera ? html`<span className="font-bold text-red-600" title="Venda total: não sobra posição">—</span>` : hasSim ? html`<span className=${"font-bold " + corOp}>${fCur(r.ehRF ? r.rfNovoPM : r.newPM, T.cur)}</span>` : html`<span className="text-slate-300">${fCur(r.ehRF ? r.rfPuMed : a.avgPx, T.cur)}</span>`}
                   </td>
                   <td className="px-3 py-2.5 text-right text-sm tabular-nums">
-                    ${r.ehRF && !r.rfPorQtd ? html`<span className="text-slate-300">—</span>` : hasSim ? html`<span className="font-bold text-blue-700">${tk === "CRIPTO" ? fNum8(r.newQty) : r.ehRF ? fNum2(r.rfNovaQtd) : simFmtQ(tk, r.newQty)}</span>` : html`<span className="text-slate-300">${tk === "CRIPTO" ? fNum8(a.qty) : r.ehRF ? fNum2(r.rfQtd) : fNum(a.qty)}</span>`}
+                    ${r.ehRF && !r.rfPorQtd ? html`<span className="text-slate-300">—</span>` : hasSim ? html`<span className=${"font-bold " + corOp}>${tk === "CRIPTO" ? fNum8(r.newQty) : r.ehRF ? fNum2(r.rfNovaQtd) : simFmtQ(tk, r.newQty)}</span>` : html`<span className="text-slate-300">${tk === "CRIPTO" ? fNum8(a.qty) : r.ehRF ? fNum2(r.rfQtd) : fNum(a.qty)}</span>`}
                   </td>
-                  <td className="px-3 py-2.5 text-right text-sm tabular-nums ${hasSim ? "font-bold text-blue-700" : "text-slate-200"}">
-                    ${hasSim ? fBRL(r.cost) : "—"}
+                  <td className="px-3 py-2.5 text-right text-sm tabular-nums">
+                    ${hasSim ? html`<span className=${"font-bold whitespace-nowrap " + corOp}>${vende ? "− " + fBRL(r.venda) : fBRL(r.cost)}</span>` : html`<span className="text-slate-200">—</span>`}
                   </td>
                   <td className="px-3 py-2.5 text-right text-xs tabular-nums">
-                    ${hasSim ? html`<span className="font-bold text-blue-700">${fPctAbs(pctCompra)}</span>` : html`<span className="text-slate-200">—</span>`}
-                    ${hasSim && caixaNum > 0 && html`<span className="block text-[10px] text-slate-400">${fPctAbs(pctCaixa)} do caixa</span>`}
+                    ${hasSim ? html`<span className=${"font-bold " + corOp}>${fPctAbs(pctCompra)}</span>` : html`<span className="text-slate-200">—</span>`}
+                    ${hasSim && !vende && caixaNum > 0 && html`<span className="block text-[10px] text-slate-400">${fPctAbs(pctCaixa)} do caixa</span>`}
                   </td>
                   <td className="px-3 py-2.5 text-right text-xs text-slate-500 tabular-nums">${novo ? traco : fPctAbs(pNow)}</td>
                   <td className="px-3 py-2.5 text-right text-xs font-bold tabular-nums whitespace-nowrap" style=${{
