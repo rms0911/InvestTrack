@@ -6143,7 +6143,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.8.0";
+const APP_VER = "v2.8.1";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -20678,20 +20678,25 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
           </div>`, "Orçamento da rodada de compras (C100 da planilha).")}
         </div>
 
-        <div className="border rounded-xl px-3.5 py-3 flex flex-col justify-center" style=${strCx}>
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-[11px] text-slate-400 uppercase tracking-widest font-semibold">💰 A Investir</p>
-              <p className=${"text-lg font-black mt-1 tabular-nums " + (temCompra ? "text-blue-600" : "text-slate-300")}>${fBRL(calc.extra)}</p>
-              ${cxCaixaFim}
-            </div>
-            <div className="text-right" title="O valor das vendas fica à parte: não volta para o caixa nem abate as compras">
-              <p className="text-[11px] text-slate-400 uppercase tracking-widest font-semibold">💸 A Vender</p>
-              <p className=${"text-lg font-black mt-1 tabular-nums " + (temVenda ? "text-red-600" : "text-slate-300")}>${fBRL(calc.vendas)}</p>
-              <p className="text-[11px] text-slate-300 font-semibold">não entra no caixa</p>
-            </div>
+        ${null}
+        <div className="flex gap-3 items-stretch min-w-0">
+          <div className="border rounded-xl px-3.5 py-3 flex-1 min-w-0" style=${strCx}>
+            <p className="text-[11px] text-slate-400 uppercase tracking-widest font-semibold">💰 A Investir</p>
+            <p className=${"text-lg font-black mt-1 tabular-nums " + (temCompra ? "text-blue-600" : "text-slate-300")}>${fBRL(calc.extra)}</p>
+            ${cxCaixaFim}
+            ${cxRodape}
           </div>
-          ${cxRodape}
+          <div className="border rounded-xl px-3.5 py-3 flex-shrink-0 whitespace-nowrap"
+            style=${{
+  minWidth: "34%",
+  background: "#ffffff",
+  borderColor: temVenda ? "#fecaca" : "#e2e8f0"
+ }}
+            title="O valor das vendas fica à parte: não volta para o caixa nem abate as compras">
+            <p className="text-[11px] text-slate-400 uppercase tracking-widest font-semibold">💸 A Vender</p>
+            <p className=${"text-lg font-black mt-1 tabular-nums " + (temVenda ? "text-red-600" : "text-slate-300")}>${fBRL(calc.vendas)}</p>
+            <p className="text-[11px] text-slate-300 font-semibold">não entra no caixa</p>
+          </div>
         </div>
       </div>
     </div>
