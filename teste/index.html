@@ -6143,7 +6143,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.8.1";
+const APP_VER = "v2.9.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -14677,7 +14677,7 @@ function Dashboard({state: state}) {
   </div>`;
 }
 
-function AssetTable({type: assetType, state: state, dispatch: dispatch}) {
+function AssetTable({type: assetType, state: state, dispatch: dispatch, excluir: excluir}) {
  const hojeCarteira = hojeISO();
  const {assets: assets, rates: rates} = state;
  const T = AT[assetType];
@@ -14818,13 +14818,13 @@ function AssetTable({type: assetType, state: state, dispatch: dispatch}) {
           <div className="flex gap-4 justify-end items-center">
             <button onClick=${() => setEvAsset(a)} title="Eventos"
               className="text-slate-300 hover:text-blue-600 px-2 py-1.5 rounded-lg hover:bg-blue-50 text-sm font-bold leading-none">📋</button>
-            <button onClick=${() => {
+            ${excluir ? html`<button onClick=${() => {
    if (window.confirm("Excluir " + a.ticker + "?\n\nO ativo e toda a sua base (operações, proventos, posição inicial e IRPF) serão removidos permanentemente.")) dispatch({
     type: "DEL_ASSET",
     id: a.id
    });
   }} title="Excluir ativo"
-              className="text-slate-300 hover:text-red-500 px-2 py-1.5 rounded-lg hover:bg-red-50 text-sm leading-none">🗑</button>
+              className="text-slate-300 hover:text-red-500 px-2 py-1.5 rounded-lg hover:bg-red-50 text-sm leading-none">🗑</button>` : null}
           </div>
         </td>
       </tr>`;
@@ -14865,7 +14865,10 @@ function AssetTable({type: assetType, state: state, dispatch: dispatch}) {
 
     <${Card} className="overflow-hidden">
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[920px]">
+        ${null}
+        <table className="w-full" style=${{
+  minWidth: excluir ? 920 : 874
+ }}>
           <thead className="bg-slate-50 border-b border-slate-100">
             <tr>
               
@@ -22392,7 +22395,7 @@ function RfIrBox({faixas: faixas, onSalvar: onSalvar, onExcluir: onExcluir, aber
   </${Card}>`;
 }
 
-function ConfigPage({state: state, dispatch: dispatch}) {
+function ConfigPage({state: state, dispatch: dispatch, excluir: excluir, setExcluir: setExcluir}) {
  const [sec, setSec] = useState({});
  const [tok, setTok] = useState(state.brapiToken || "");
  const [avk, setAvk] = useState(state.alphaKey || "");
@@ -22900,7 +22903,8 @@ function ConfigPage({state: state, dispatch: dispatch}) {
 
         <${BackupBox} state=${state} dispatch=${dispatch} aberto=${!!sec.bkp} onToggle=${abre("bkp")}/>
 
-        <${RiscoBox} dispatch=${dispatch} aberto=${!!sec.risco} onToggle=${abre("risco")}/>
+        <${RiscoBox} dispatch=${dispatch} aberto=${!!sec.risco} onToggle=${abre("risco")}
+      excluir=${!!excluir} setExcluir=${setExcluir}/>
   </div>`;
 }
 
@@ -23033,7 +23037,7 @@ function TravaBox({aberto: aberto, onToggle: onToggle}) {
   </${Card}>`;
 }
 
-function RiscoBox({dispatch: dispatch, aberto: aberto, onToggle: onToggle}) {
+function RiscoBox({dispatch: dispatch, aberto: aberto, onToggle: onToggle, excluir: excluir, setExcluir: setExcluir}) {
  const temSeed = TEM_SEED_EMBUTIDO();
  const rot = temSeed ? "Restaurar dados de exemplo" : "Limpar todos os dados";
  const executa = () => {
@@ -23055,16 +23059,18 @@ function RiscoBox({dispatch: dispatch, aberto: aberto, onToggle: onToggle}) {
       <span className="ml-auto text-xs text-slate-400 font-normal flex-shrink-0"> ${aberto ? "▼" : "▶"}</span>
     </h3>
     ${aberto && html`<div className="space-y-3">
+      <${Chave} on=${excluir} onChange=${v => setExcluir && setExcluir(v)} rot="Excluir ativos na Carteira"
+        sub=${(excluir ? "Ligado. A lixeira 🗑 aparece ao lado do 📋 de cada ativo, até você desligar aqui ou fechar o app." : "Desligado. Ligue para mostrar a lixeira 🗑 ao lado do 📋 de cada ativo, por exemplo num teste ou numa demonstração.") + " Excluir apaga o ativo com operações, proventos, posição inicial e dados do IRPF, sem desfazer. Para um ativo que você vendeu, o certo é Liquidar ativo, que guarda o histórico."}/>
       <div className="border border-rose-200 bg-rose-50 rounded-xl px-3 py-2.5">
         <p className="text-[11px] text-rose-700 leading-relaxed">
-          <b>Esta ação não tem desfazer.</b> ${temSeed ? html`Todas as alterações feitas neste aparelho — operações, proventos, ativos novos e
+          <b>${rot}: esta ação não tem desfazer.</b> ${temSeed ? html`Todas as alterações feitas neste aparelho — operações, proventos, ativos novos e
                   cotações — são descartadas e a carteira volta a ser a de exemplo.` : html`Ativos, operações, proventos, histórico e configurações deste aparelho são
                   apagados, e o app volta à tela inicial. Esta versão <b>não tem carteira de
                   exemplo</b>: o único caminho de volta é importar um backup.`}
         </p>
         <p className="text-[11px] text-rose-700 leading-relaxed mt-1.5">
           Antes de continuar, use o <b>botão de backup</b> do card acima. ${temSeed ? "" : "Sem um arquivo salvo, não há volta."}${" "}
-          As pastas escolhidas para backup <b>não são esquecidas</b> por esta ação, e
+          As pastas escolhidas para backup <b>não são esquecidas</b> por esta ação, e${" "}
           <b>nenhum arquivo já gravado nelas é apagado</b>.
         </p>
       </div>
@@ -24077,6 +24083,7 @@ function AvisoCota({state: state}) {
 function App() {
  const [state, dispatch, ready] = usePersisted();
  const [page, setPage] = useState("dashboard");
+ const [excluir, setExcluir] = useState(false);
  const sync = useSync(state, dispatch);
  useAutoBackupNativo(state, ready);
  const sinc = useSyncDrive(state, dispatch, ready);
@@ -24116,14 +24123,14 @@ function App() {
   </div>`;
  const renderPage = () => {
   if (page === "dashboard") return html`<${Dashboard} state=${state}/>`;
-  if (AT[page]) return html`<${AssetTable} type=${page} state=${state} dispatch=${dispatch}/>`;
+  if (AT[page]) return html`<${AssetTable} type=${page} state=${state} dispatch=${dispatch} excluir=${excluir}/>`;
   if (page === "cotacoes") return html`<${QuotesPage} state=${state} dispatch=${dispatch} sync=${sync}/>`;
   if (page === "transacoes") return html`<${TransactionsPage} state=${state} dispatch=${dispatch}/>`;
   if (page === "provirpf") return html`<${ProventoIRPFPage} state=${state}/>`;
   if (page === "exterior") return html`<${ExteriorIRPFPage} state=${state}/>`;
   if (page === "relatorios") return html`<${ReportsPage} state=${state}/>`;
   if (page === "simulacao") return html`<${SimulacaoPage} state=${state} dispatch=${dispatch}/>`;
-  if (page === "config") return html`<${ConfigPage} state=${state} dispatch=${dispatch}/>`;
+  if (page === "config") return html`<${ConfigPage} state=${state} dispatch=${dispatch} excluir=${excluir} setExcluir=${setExcluir}/>`;
   return null;
  };
  return html`<div style=${{
