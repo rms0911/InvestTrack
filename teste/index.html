@@ -4713,8 +4713,8 @@ function mesclaSeeds(saved, atual) {
  const bhSalva = saved.baseHist && Object.keys(saved.baseHist).length ? saved.baseHist : null;
  const baseHist = bhSalva || (base && base.baseHist && Object.keys(base.baseHist).length ? base.baseHist : TICKER_HIST_SEED);
  aplicaBaseHist(baseHist);
- const mig = migraCondProv(pv);
- if (mig.n) console.log("[migração] " + mig.n + " provento(s) com condição renomeada para AV/ET");
+ const mig = migraCondProv(pv, assets);
+ if (mig.n) console.log("[migração] " + mig.n + " provento(s) com condição renomeada (AV/ET/LF)");
  const corr = sincCorretoras(saved.corrCfg, ir);
  if (corr.novas.length) injetados.push("(corretoras acrescentadas à lista: " + corr.novas.join(", ") + ")");
  assets = assets.map(x => {
@@ -6143,7 +6143,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.9.0";
+const APP_VER = "v2.10.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -6816,6 +6816,15 @@ const COND_ET = "Recebido ET";
 
 const COND_TR = "Em Trânsito";
 
+const COND_LF = "Recebido LF";
+
+const TIPOS_SEM_TR = {
+ DIV: 1,
+ B$: 1
+};
+
+const recebido = p => !!p && (p.cond === COND_AV || p.cond === COND_ET || p.cond === COND_LF);
+
 const COND_LEGADO = {
  "Recebido A": COND_AV,
  "Recebido B": COND_ET
@@ -6823,12 +6832,17 @@ const COND_LEGADO = {
 
 const normCond = c => COND_LEGADO[c] || c;
 
-function migraCondProv(pv) {
+function migraCondProv(pv, assets) {
  const out = {};
  let n = 0;
+ const acao = {};
+ (assets || []).forEach(a => {
+  if (a && (a.type === "EXTINTO" ? a.origem || "" : a.type) === "ACAO") acao[a.ticker] = 1;
+ });
  Object.keys(pv || {}).forEach(tk => {
   out[tk] = ((pv || {})[tk] || []).map(p => {
-   const c = normCond(p && p.cond);
+   let c = normCond(p && p.cond);
+   if (p && acao[tk] && TIPOS_SEM_TR[p.tipo] && c === COND_ET) c = COND_LF;
    if (!p || c === p.cond) return p;
    n++;
    return {
@@ -6953,6 +6967,66 @@ function condsDe(cls) {
  return cls === "FII" ? [ COND_AV, LANC_FUTURO ] : [ COND_AV, COND_ET, COND_TR, LANC_FUTURO ];
 }
 
+function condsFormDe(cls, tipo) {
+ if (cls !== "ACAO") return condsDe(cls);
+ return TIPOS_SEM_TR[tipo] ? [ COND_AV, COND_LF, LANC_FUTURO ] : [ COND_AV, COND_ET, COND_TR, LANC_FUTURO ];
+}
+
+function condValidas(p, cls, hoje) {
+ if (!p || p.subsc || !p.dataPgto) return null;
+ if (cls !== "ACAO" && cls !== "FII") return null;
+ const com = p.dataCom || "";
+ if (cls === "ACAO" && !com) return null;
+ if (com && com > p.dataPgto) return null;
+ const cruza = cls === "ACAO" && anoDaData(p.dataPgto) > anoDaData(com);
+ let v = !cruza ? [ COND_AV ] : p.tipo === "JSCP" ? p.dataPgto <= hoje ? [ COND_ET ] : [ COND_TR, COND_ET ] : TIPOS_SEM_TR[p.tipo] ? [ COND_LF ] : null;
+ if (!v) return null;
+ if (!((com || p.dataPgto) <= hoje)) v = v.concat([ LANC_FUTURO ]);
+ return v;
+}
+
+function condProblemas(p, cls, hoje, lista, editId) {
+ const out = [];
+ if (!p) return out;
+ if (p.dataCom && p.dataPgto && p.dataCom > p.dataPgto) out.push({
+  k: "datas",
+  t: "A Data Com (" + fDate(p.dataCom) + ") está depois do pagamento (" + fDate(p.dataPgto) + "). Confira as datas."
+ });
+ const v = condValidas(p, cls, hoje);
+ if (v && v.indexOf(p.cond) < 0) {
+  const cruza = anoDaData(p.dataPgto) > anoDaData(p.dataCom || p.dataPgto);
+  const pq = p.cond === LANC_FUTURO ? "a " + (p.dataCom ? "Data Com" : "data de pagamento") + " já chegou" : cruza ? "a Data Com é de " + anoDaData(p.dataCom) + " e o pagamento de " + anoDaData(p.dataPgto) : "a Data Com e o pagamento são do mesmo ano";
+  out.push({
+   k: "cond",
+   sug: v[0],
+   t: "Condição “" + p.cond + "” não combina: " + pq + ". O esperado é “" + v.join("” ou “") + "”."
+  });
+ }
+ if (lista && p.dataPgto) {
+  const rep = lista.filter(o => o && o.id !== editId && !o.subsc && o.tipo === p.tipo && o.dataPgto === p.dataPgto && (o.dataCom || "") === (p.dataCom || ""));
+  if (rep.length) out.push({
+   k: "rep",
+   t: "Já existe " + (rep.length === 1 ? "um lançamento" : rep.length + " lançamentos") + " de " + (TIPO_PV_LBL[p.tipo] || p.tipo) + " com as mesmas datas (" + rep.map(o => fBRL(+o.total || 0)).join(", ") + "). Pode ser repetido."
+  });
+ }
+ return out;
+}
+
+function condAvisoLista(p, cls, hoje) {
+ const pr = condProblemas(p, cls, hoje).filter(x => x.k === "datas" || x.k === "cond" && (p.dataPgto > hoje || p.cond === LANC_FUTURO || p.cond === COND_TR));
+ return pr.length ? pr : null;
+}
+
+function condAutoJSCP(f, hoje) {
+ if (!f || f.tipo !== "JSCP" || !f.dataCom || !f.dataPgto || f.dataCom > f.dataPgto) return f;
+ if (!(anoDaData(f.dataPgto) > anoDaData(f.dataCom))) return f;
+ if (f.cond === COND_AV || f.cond === LANC_FUTURO && f.dataCom <= hoje) return {
+  ...f,
+  cond: f.dataPgto <= hoje ? COND_ET : COND_TR
+ };
+ return f;
+}
+
 function abasDaClasse(cls) {
  return {
   ops: cls !== "ALUGUEL",
@@ -7018,7 +7092,7 @@ function calcProventos(provents) {
  ps.forEach(p => {
   if (semDataPgto(p)) return;
   const val = +p.total || 0;
-  const cd = normCond(p.cond);
+  const cd0 = normCond(p.cond), cd = cd0 === COND_LF ? COND_AV : cd0;
   const ck = cMap[cd] || "A";
   if (!lancFuturo(p)) {
    total += val;
@@ -7357,7 +7431,7 @@ function divExtLanc(state, ticker, ano) {
  const out = [];
  (((state || {}).provents || {})[ticker] || []).forEach(p => {
   if (!p || p.tipo !== "DIV") return;
-  if (p.cond !== COND_AV && p.cond !== COND_ET) return;
+  if (!recebido(p)) return;
   const d = String(p.dataPgto || "");
   if (d.slice(0, 4) !== String(ano)) return;
   const m = (+d.slice(5, 7) || 0) - 1;
@@ -7687,7 +7761,7 @@ function provIsentoAno(state, ticker, tipo, ano) {
  const soma = (tk, acc) => {
   (((state || {}).provents || {})[tk] || []).forEach(p => {
    if (!p || p.tipo !== tipo) return;
-   if (p.cond !== COND_AV && p.cond !== COND_ET) return;
+   if (!recebido(p)) return;
    const d = String(p.dataPgto || "");
    if (d.slice(0, 4) !== String(ano)) return;
    const k = d.slice(0, 7);
@@ -7788,7 +7862,7 @@ function fichasTribExclusiva(asset, state, ano) {
   cnpj: i.cnpj || "",
   nome: i.nome || asset.name || ""
  };
- const soma = tipo => (((state || {}).provents || {})[tk] || []).filter(pv => pv && pv.tipo === tipo && (pv.cond === COND_AV || pv.cond === COND_ET) && String(pv.dataPgto || "").slice(0, 4) === String(ano)).reduce((a, pv) => a + (+pv.total || 0), 0);
+ const soma = tipo => (((state || {}).provents || {})[tk] || []).filter(pv => pv && pv.tipo === tipo && recebido(pv) && String(pv.dataPgto || "").slice(0, 4) === String(ano)).reduce((a, pv) => a + (+pv.total || 0), 0);
  const out = [];
  const põe = (rot, codigo, desc, valor) => {
   if (!(Math.abs(valor) > .004)) return;
@@ -8029,7 +8103,7 @@ const CLASSES_IRPF_SO_REND = {
 };
 
 function temRendimentoNoAno(state, ticker, ano) {
- return (((state || {}).provents || {})[ticker] || []).some(pv => pv && (pv.cond === COND_AV || pv.cond === COND_ET) && String(pv.dataPgto || "").slice(0, 4) === String(ano) && Math.abs(+pv.total || 0) > .004);
+ return (((state || {}).provents || {})[ticker] || []).some(pv => pv && recebido(pv) && String(pv.dataPgto || "").slice(0, 4) === String(ano) && Math.abs(+pv.total || 0) > .004);
 }
 
 function montaFichasIRPF(state, ano, cls, ativos, vendasTodas, soTicker) {
@@ -9769,6 +9843,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    alert("Valor/Un. não pode ser negativo.");
    return;
   }
+  if (pvProbForm.length && !window.confirm(pvProbForm.map(x => "⚠️ " + x.t).join("\n\n") + "\n\nGravar assim mesmo?")) return;
   const {bruto: bruto, ...limpo} = pvForm;
   const payload = {
    ...limpo,
@@ -9993,6 +10068,38 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  });
  const pvTiposFiltro = pvTiposClasse.concat(pvTiposNaBase.filter(t => pvTiposClasse.indexOf(t) < 0));
  const CONDS = condsDe(clsFiscal);
+ const condsPvForm = (() => {
+  const l = condsFormDe(clsFiscal, pvForm.tipo);
+  return pvForm.cond && l.indexOf(pvForm.cond) < 0 ? l.concat([ pvForm.cond ]) : l;
+ })();
+ const CONDS_FILTRO = clsFiscal === "ACAO" ? [ COND_AV, COND_LF, COND_ET, COND_TR, LANC_FUTURO ] : CONDS;
+ const hojeCond = hojeISO();
+ const pvAuto = f => condAutoJSCP(f, hojeCond);
+ const avisoCondDe = p => condAvisoLista(p, clsFiscal, hojeCond);
+ const nCondAviso = provReg.filter(p => avisoCondDe(p)).length;
+ const pvProbForm = clsFiscal === "ACAO" || clsFiscal === "FII" ? condProblemas({
+  ...pvForm,
+  id: editPv
+ }, clsFiscal, hojeCond, provReg, editPv) : [];
+ const avisoCond = nCondAviso ? html`<div className="flex items-center gap-2 px-3 py-1.5 mb-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 leading-snug">
+    <span className="flex-shrink-0">⚠️</span>
+    <span className="flex-1 min-w-0">${nCondAviso === 1 ? "1 lançamento" : nCondAviso + " lançamentos"} com condição ou data a conferir (⚠️ na lista). Toque em ✏️ para ver a sugestão.</span>
+    <button onClick=${() => {
+  setFPvTipo("");
+  setFPvCond("");
+  setFPvDe("");
+  setFPvAte("");
+ }}
+      className="flex-shrink-0 px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 font-bold text-amber-800 whitespace-nowrap">ver</button>
+  </div>` : null;
+ const pvAvisoForm = pvProbForm.length ? html`<div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 leading-relaxed space-y-1">
+    ${pvProbForm.map(x => html`<p key=${x.k} className="flex flex-wrap items-center gap-x-2">⚠️ ${x.t}
+      ${x.sug ? html`<button type="button" onClick=${() => setPvForm({
+  ...pvForm,
+  cond: x.sug
+ })}
+        className="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 font-bold text-amber-800 whitespace-nowrap">Usar ${x.sug}</button>` : null}</p>`)}
+  </div>` : null;
  const noPeriodo = filtroListaProv(fPvDe, fPvAte);
  const pendForaDoFiltro = provReg.filter(p => pendDe(p).length).some(p => fPvTipo && p.tipo !== fPvTipo || fPvCond && p.cond !== fPvCond || !noPeriodo(p));
  const verPendencias = () => {
@@ -10009,9 +10116,9 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
   </div>` : null;
  const ordHist = new Map((pos.hist || []).map((h, i) => [ h, i ]));
  const opsHist = [ ...pos.hist ].sort((a, b) => (b.data || "").localeCompare(a.data || "") || (ordHist.get(b) || 0) - (ordHist.get(a) || 0)).filter(h => (!fOpTipo || h.tipo === fOpTipo) && (!fOpDe || (h.data || "") >= fOpDe) && (!fOpAte || (h.data || "") <= fOpAte));
- const pvHist = [ ...provReg ].sort(ordPgtoDesc).filter(p => (!fPvTipo || p.tipo === fPvTipo) && (!fPvCond || p.cond === fPvCond)).filter(p => !(ocultaFut && lancFuturo(p))).filter(filtroListaProv(fPvDe, fPvAte));
+ const pvHist = [ ...provReg ].sort(ordPgtoDesc).filter(p => (!fPvTipo || p.tipo === fPvTipo) && (!fPvCond || p.cond === fPvCond)).filter(p => !(ocultaFut && lancFuturo(p))).filter(p => filtroListaProv(fPvDe, fPvAte)(p) || !!avisoCondDe(p));
  const nFut = provReg.filter(lancFuturo).length;
- const condBadge = c => c === COND_AV ? "bg-emerald-100 text-emerald-700" : c === COND_ET ? "bg-amber-100 text-amber-700" : c === LANC_FUTURO ? "bg-sky-100 text-sky-700" : "bg-slate-200 text-slate-500";
+ const condBadge = c => c === COND_AV ? "bg-emerald-100 text-emerald-700" : c === COND_ET ? "bg-amber-100 text-amber-700" : c === COND_LF ? "bg-teal-100 text-teal-700" : c === LANC_FUTURO ? "bg-sky-100 text-sky-700" : "bg-slate-200 text-slate-500";
  const cardsResumo = (itens, fundo) => html`<div className=${"grid gap-x-4 gap-y-3 mb-3 p-3 rounded-xl text-xs " + fundo}
     style=${{
   gridTemplateColumns: "repeat(auto-fit,minmax(142px,1fr))"
@@ -10914,6 +11021,10 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     aria-expanded=${ab}
     className=${"w-full flex items-center justify-between gap-2 px-3 py-2 text-[11px] font-bold uppercase tracking-wide text-left " + cls}>
     <span>${txt}</span><span className="flex-shrink-0 opacity-60">${ab ? "▼" : "▶"}</span></button>`;
+ const lfIrpf = provIrpfList.filter(p => p.cond === COND_LF && !semDataPgto(p));
+ const notaLF = lfIrpf.length ? html`<p className="px-3 py-2 text-[11px] text-teal-800 bg-teal-50 border-t border-teal-100 leading-relaxed">
+    ℹ️ ${COND_AV} inclui ${lfIrpf.length === 1 ? "1 lançamento" : lfIrpf.length + " lançamentos"} ${COND_LF} (${fBRL(lfIrpf.reduce((t, p) => t + (+p.total || 0), 0))}):
+    dividendo ou bonificação com Data Com num ano e pagamento no seguinte. Declara-se como o ${COND_AV} do tipo, no ano do pagamento.</p>` : null;
  const irpfTabProv = html`<div className="border border-slate-100 rounded-xl overflow-hidden">
     ${barraDobra("Proventos segregados por condição", matrizAberta, setMatrizAberta, "bg-slate-50 text-slate-500")}
     <table className="w-full text-xs">
@@ -10933,6 +11044,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
         </tr>
       </tbody>
     </table>
+    ${notaLF}
   </div>`;
  const restLista = (events || []).filter(e => e.tipo === TIPO_REST && (!fIrpfDe || (e.data || "") >= fIrpfDe) && (!fIrpfAte || (e.data || "") <= fIrpfAte)).sort((a, b) => (a.data || "").localeCompare(b.data || ""));
  const irpfTabRest = !aceitaRest ? null : html`<div className="border border-teal-200 rounded-xl overflow-hidden mt-3">
@@ -11022,7 +11134,8 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     <p>• ${b("Leilão de fração:")} É venda — soma no teto mensal de isenção (${b(fBRL(gcAcao.isencao))}) junto com as demais vendas de ações; se o mês ficar dentro do teto, o lucro vai em Rendimentos Isentos, ${bc("IS_LEILAO")}; se passar, entra em Renda Variável com DARF de ${b(fAliq(gcAcao.aliq))} conforme descrito no menu ${b("Vendas IRPF")}.</p>
     <p className="font-bold uppercase tracking-wide pt-1">Condição:</p>
     <p>• ${b(COND_AV + ":")} Para pagamentos declarados e pagos no ano vigente.</p>
-    <p>• ${b(COND_ET + ":")} Para pagamentos recebidos de condição "Em Trânsito" — mudar para esta condição após realizar o ${b("Fechamento Anual")}.</p>
+    <p>• ${b(COND_LF + ":")} Dividendo ou Bonificação com Data Com num ano e pagamento no seguinte: fica em ${b(LANC_FUTURO)} até a Data Com e então muda para esta condição. Declara-se como o ${b(COND_AV)} do tipo, no ano do pagamento — e soma junto com ele nos totais.</p>
+    <p>• ${b(COND_ET + ":")} Para JSCP recebidos de condição "Em Trânsito" — mudar para esta condição após realizar o ${b("Fechamento Anual")} (${b("aplicável a JSCP somente")}).</p>
     <p>• ${b("Em Trânsito:")} Aplicável quando o pagamento for declarado para o ano seguinte, ${b("após 31/12")} do ano vigente (${b("aplicável a JSCP somente")}). Deve ser informado no IRPF como "Bens e Direitos" a receber com o ${bc("BD_TRANSITO")}, descrevendo o tipo, a empresa, o CNPJ e o valor — ${b("além")} de ser lançado como ${b("JSCP")} conforme descrito no item sobre JSCP.</p>
     ${linhaLancFut("Dividendo")}
   <//>`;
@@ -11590,6 +11703,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     ${tab === "prov" && isEtfUS ? divBloco : null}
     ${tab === "prov" && !isAluguel && !isEtfUS ? html`<div>
       ${avisoPend}
+      ${avisoCond}
       <div className=${"grid gap-2 mb-3 p-3 bg-emerald-50/50 rounded-xl text-xs " + (isFII ? "grid-cols-3" : isETF ? "grid-cols-2" : "grid-cols-4")}>
         ${PV_CATS.map(([k, lb]) => html`<div key=${k}><span className="text-slate-400">${lb}</span><br/><span className="font-bold text-slate-700">${fNum2(provPeriodo.porTipo[k] || 0)}</span></div>`)}
         <div><span className="text-slate-400">Total</span><br/><span className="font-bold text-emerald-600">${fNum2(provPeriodo.total)}</span></div>
@@ -11598,26 +11712,31 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
         <p className="text-[11px] font-bold text-slate-500 mb-2">${editPv ? "✏️ Editando provento" : "+ Novo provento"}</p>
         <div className="grid grid-cols-12 gap-2 items-end">
           <div className="col-span-3"><label className=${LBL}>Tipo</label>
-            <select className=${INP} value=${pvForm.tipo} onChange=${e => setPvForm({
-  ...pvForm,
-  tipo: e.target.value
- })}>
+            <select className=${INP} value=${pvForm.tipo} onChange=${e => {
+  const t = e.target.value;
+  const l = condsFormDe(clsFiscal, t);
+  setPvForm(pvAuto({
+   ...pvForm,
+   tipo: t,
+   cond: l.indexOf(pvForm.cond) >= 0 ? pvForm.cond : COND_AV
+  }));
+ }}>
               ${pvTiposForm.map(k => html`<option key=${k} value=${k}>${TIPO_PV[k] || k}</option>`)}
             </select></div>
-          <div className="col-span-3"><label className=${LBL}>Data Com</label><input type="date" className=${INP} value=${pvForm.dataCom} onInput=${e => setPvForm({
+          <div className="col-span-3"><label className=${LBL}>Data Com</label><input type="date" className=${INP} value=${pvForm.dataCom} onInput=${e => setPvForm(pvAuto({
   ...pvForm,
   dataCom: e.target.value
- })}/></div>
-          <div className="col-span-3"><label className=${LBL}>Data Pgto</label><input type="date" className=${INP} value=${pvForm.dataPgto} onInput=${e => setPvForm({
+ }))}/></div>
+          <div className="col-span-3"><label className=${LBL}>Data Pgto</label><input type="date" className=${INP} value=${pvForm.dataPgto} onInput=${e => setPvForm(pvAuto({
   ...pvForm,
   dataPgto: e.target.value
- })}/></div>
+ }))}/></div>
           <div className="col-span-3"><label className=${LBL}>Condição</label>
             <select className=${INP} value=${pvForm.cond} onChange=${e => setPvForm({
   ...pvForm,
   cond: e.target.value
  })}>
-              ${CONDS.map(c => html`<option key=${c} value=${c}>${c}</option>`)}
+              ${condsPvForm.map(c => html`<option key=${c} value=${c}>${c}</option>`)}
             </select></div>
           <div className="col-span-3"><label className=${LBL}>Quantidade</label><input type="number" step="any" className=${INP} value=${pvForm.qty} onInput=${e => setPvForm({
   ...pvForm,
@@ -11630,6 +11749,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
           <div className="col-span-3"><label className=${LBL}>Total (auto)</label><input className=${INPRO} value=${fNum2(pvTotalAuto)} disabled/></div>
           <div className="col-span-3 flex gap-1"><button onClick=${addProvento} className=${"flex-1 text-white rounded-lg py-2 text-xs font-bold " + (editPv ? "bg-amber-500 hover:bg-amber-600" : "bg-emerald-600 hover:bg-emerald-700")}>${editPv ? "✓ Salvar" : "+ Adicionar"}</button>${editPv ? html`<button onClick=${resetPvForm} className="px-2 bg-slate-200 text-slate-500 rounded-lg text-xs font-bold hover:bg-slate-300">✕</button>` : null}</div>
         </div>
+        ${pvAvisoForm}
       </div>
       <div className="flex items-center gap-2 mb-2 flex-wrap">
         <span className="text-[10px] font-bold text-slate-400 uppercase">Filtrar:</span>
@@ -11639,7 +11759,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
         </select>
         <select className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvCond} onChange=${e => setFPvCond(e.target.value)}>
           <option value="">Todas condições</option>
-          ${CONDS.map(c => html`<option key=${c} value=${c}>${c}</option>`)}
+          ${CONDS_FILTRO.map(c => html`<option key=${c} value=${c}>${c}</option>`)}
         </select>
         <span className="text-[10px] text-slate-400">de</span>
         <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvDe} onInput=${e => setFPvDe(e.target.value)}/>
@@ -11687,7 +11807,10 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
                   ${pd.indexOf(PEND_VALOR) >= 0 ? html`<${SeloPendencia} n=${1} titulo=${dicaPend}/>` : fNum5(+p.valUn || 0)}
                 </td>
                 <td className="px-2 py-1.5 text-right font-bold text-emerald-600">${fNum2(+p.total || 0)}</td>
-                <td className="px-2 py-1.5"><span className=${"text-[10px] px-1.5 py-0.5 rounded-full " + condBadge(p.cond)}>${p.cond}</span></td>
+                <td className="px-2 py-1.5 whitespace-nowrap"><span className=${"text-[10px] px-1.5 py-0.5 rounded-full " + condBadge(p.cond)}>${p.cond}</span>${(() => {
+   const a = avisoCondDe(p);
+   return a ? html` <span title=${a.map(x => x.t).join(" ")} className="cursor-help">⚠️</span>` : null;
+  })()}</td>
                 <td className="px-2 py-1.5 text-right whitespace-nowrap">
                   <button onClick=${() => {
    if (!travado) startEditPv(p);
