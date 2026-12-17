@@ -6143,7 +6143,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.10.1";
+const APP_VER = "v2.11.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -6843,6 +6843,19 @@ function migraCondProv(pv, assets) {
   out[tk] = ((pv || {})[tk] || []).map(p => {
    let c = normCond(p && p.cond);
    if (p && acao[tk] && TIPOS_SEM_TR[p.tipo] && c === COND_ET) c = COND_LF;
+   const dt = x => {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(x || "").trim());
+    return m ? m[3] + "-" + m[2] + "-" + m[1] : x;
+   };
+   if (p && (dt(p.dataCom) !== p.dataCom || dt(p.dataPgto) !== p.dataPgto)) {
+    n++;
+    return {
+     ...p,
+     cond: c,
+     dataCom: dt(p.dataCom),
+     dataPgto: dt(p.dataPgto)
+    };
+   }
    if (!p || c === p.cond) return p;
    n++;
    return {
@@ -6990,6 +7003,7 @@ function condProblemas(p, cls, hoje, lista, editId) {
  if (!p) return out;
  if (p.dataCom && p.dataPgto && p.dataCom > p.dataPgto) out.push({
   k: "datas",
+  bloqueia: true,
   t: "A Data Com (" + fDate(p.dataCom) + ") está depois do pagamento (" + fDate(p.dataPgto) + "). Confira as datas."
  });
  const v = condValidas(p, cls, hoje);
@@ -7013,6 +7027,41 @@ function condProblemas(p, cls, hoje, lista, editId) {
   });
  }
  return out;
+}
+
+const PV_ANO_MIN = 1990, PV_ANOS_A_FRENTE = 5;
+
+function pvAnoProblemas(p, hoje) {
+ const lim = anoDaData(hoje) + PV_ANOS_A_FRENTE, out = [];
+ [ [ "dataCom", "Data Com" ], [ "dataPgto", "Data de pagamento" ] ].forEach(([k, rot]) => {
+  const v = (p || {})[k];
+  if (!v) return;
+  const y = anoDaData(v);
+  if (!(y >= PV_ANO_MIN && y <= lim)) out.push({
+   k: "ano" + k,
+   bloqueia: true,
+   t: rot + " com o ano " + String(v).slice(0, 4) + ": aceito de " + PV_ANO_MIN + " até " + lim + ". Confira o ano digitado."
+  });
+ });
+ return out;
+}
+
+function pvPosProblemas(p, asset, state, hoje) {
+ if (!p || !p.dataCom || !asset || hoje && p.dataCom > hoje) return [];
+ const cls = asset.type === "EXTINTO" ? asset.origem || "" : asset.type;
+ if (cls !== "ACAO" && cls !== "FII") return [];
+ const q = +posEmData(asset, state, p.dataCom).qty || 0;
+ if (!(q > 1e-9)) return [ {
+  k: "pos0",
+  bloqueia: true,
+  t: "Em " + fDate(p.dataCom) + " (Data Com) a carteira não tinha " + asset.ticker + ": sem o ativo não há direito ao provento. Confira o ativo e a Data Com."
+ } ];
+ if (p.tipo !== "B$" && +p.qty > 0 && Math.abs((+p.qty || 0) - q) > 1e-6) return [ {
+  k: "qtd",
+  sugQtd: q,
+  t: "A quantidade lançada (" + fQtyVar(+p.qty || 0) + ") é diferente da que a carteira tinha na Data Com (" + fQtyVar(q) + ")."
+ } ];
+ return [];
 }
 
 function condAvisoLista(p, cls, hoje) {
@@ -9847,9 +9896,9 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    return;
   }
   {
-   const bl = pvProbForm.filter(x => x.bloqueia)[0];
-   if (bl) {
-    alert("⚠️ " + bl.t + "\n\nNão é possível gravar assim.");
+   const bl = pvProbForm.filter(x => x.bloqueia);
+   if (bl.length) {
+    alert(bl.map(x => "⚠️ " + x.t).join("\n\n") + "\n\nNão é possível gravar assim.");
     return;
    }
   }
@@ -10087,10 +10136,10 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  const pvAuto = f => condAutoJSCP(f, hojeCond);
  const avisoCondDe = p => condAvisoLista(p, clsFiscal, hojeCond);
  const nCondAviso = provReg.filter(p => avisoCondDe(p)).length;
- const pvProbForm = clsFiscal === "ACAO" || clsFiscal === "FII" ? condProblemas({
+ const pvProbForm = (clsFiscal === "ACAO" || clsFiscal === "FII" ? condProblemas({
   ...pvForm,
   id: editPv
- }, clsFiscal, hojeCond, provReg, editPv) : [];
+ }, clsFiscal, hojeCond, provReg, editPv).concat(pvPosProblemas(pvForm, asset, state, hojeCond)) : []).concat(pvAnoProblemas(pvForm, hojeCond));
  const avisoCond = nCondAviso ? html`<div className="flex items-center gap-2 px-3 py-1.5 mb-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 leading-snug">
     <span className="flex-shrink-0">⚠️</span>
     <span className="flex-1 min-w-0">${nCondAviso === 1 ? "1 lançamento" : nCondAviso + " lançamentos"} com condição ou data a conferir (⚠️ na lista). Toque em ✏️ para ver a sugestão.</span>
@@ -10108,7 +10157,13 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
   ...pvForm,
   cond: x.sug
  })}
-        className="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 font-bold text-amber-800 whitespace-nowrap">Usar ${x.sug}</button>` : null}</p>`)}
+        className="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 font-bold text-amber-800 whitespace-nowrap">Usar ${x.sug}</button>` : null}
+      ${x.sugQtd != null ? html`<button type="button" onClick=${() => setPvForm({
+  ...pvForm,
+  qty: String(x.sugQtd)
+ })}
+        className="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 font-bold text-amber-800 whitespace-nowrap">Usar ${fQtyVar(x.sugQtd)}</button>` : null}
+      ${x.bloqueia ? html`<span className="font-bold text-rose-600">Não grava assim.</span>` : null}</p>`)}
   </div>` : null;
  const noPeriodo = filtroListaProv(fPvDe, fPvAte);
  const pendForaDoFiltro = provReg.filter(p => pendDe(p).length).some(p => fPvTipo && p.tipo !== fPvTipo || fPvCond && p.cond !== fPvCond || !noPeriodo(p));
