@@ -6143,7 +6143,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.10.0";
+const APP_VER = "v2.10.1";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -6979,9 +6979,9 @@ function condValidas(p, cls, hoje) {
  if (cls === "ACAO" && !com) return null;
  if (com && com > p.dataPgto) return null;
  const cruza = cls === "ACAO" && anoDaData(p.dataPgto) > anoDaData(com);
- let v = !cruza ? [ COND_AV ] : p.tipo === "JSCP" ? p.dataPgto <= hoje ? [ COND_ET ] : [ COND_TR, COND_ET ] : TIPOS_SEM_TR[p.tipo] ? [ COND_LF ] : null;
+ let v = !cruza ? [ COND_AV ] : p.tipo === "JSCP" ? p.dataPgto <= hoje ? [ COND_ET ] : [ COND_TR, COND_ET ] : TIPOS_SEM_TR[p.tipo] ? p.dataPgto <= hoje ? [ COND_LF ] : String(hoje).slice(0, 4) >= p.dataPgto.slice(0, 4) ? [ LANC_FUTURO, COND_LF ] : [ LANC_FUTURO ] : null;
  if (!v) return null;
- if (!((com || p.dataPgto) <= hoje)) v = v.concat([ LANC_FUTURO ]);
+ if (!((com || p.dataPgto) <= hoje) && v.indexOf(LANC_FUTURO) < 0) v = v.concat([ LANC_FUTURO ]);
  return v;
 }
 
@@ -6995,10 +6995,13 @@ function condProblemas(p, cls, hoje, lista, editId) {
  const v = condValidas(p, cls, hoje);
  if (v && v.indexOf(p.cond) < 0) {
   const cruza = anoDaData(p.dataPgto) > anoDaData(p.dataCom || p.dataPgto);
-  const pq = p.cond === LANC_FUTURO ? "a " + (p.dataCom ? "Data Com" : "data de pagamento") + " já chegou" : cruza ? "a Data Com é de " + anoDaData(p.dataCom) + " e o pagamento de " + anoDaData(p.dataPgto) : "a Data Com e o pagamento são do mesmo ano";
+  const lfCruza = cruza && TIPOS_SEM_TR[p.tipo];
+  const cedo = lfCruza && p.cond === COND_LF && String(hoje).slice(0, 4) < p.dataPgto.slice(0, 4);
+  const pq = cedo ? "o pagamento é em " + anoDaData(p.dataPgto) + " e, até esse ano chegar, ele fica em " + LANC_FUTURO : p.cond === LANC_FUTURO ? lfCruza ? "o pagamento (" + fDate(p.dataPgto) + ") já aconteceu" : "a " + (p.dataCom ? "Data Com" : "data de pagamento") + " já chegou" : cruza ? "a Data Com é de " + anoDaData(p.dataCom) + " e o pagamento de " + anoDaData(p.dataPgto) : "a Data Com e o pagamento são do mesmo ano";
   out.push({
    k: "cond",
    sug: v[0],
+   bloqueia: cedo,
    t: "Condição “" + p.cond + "” não combina: " + pq + ". O esperado é “" + v.join("” ou “") + "”."
   });
  }
@@ -9842,6 +9845,13 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
   if (pvForm.valUn !== "" && +pvForm.valUn < 0) {
    alert("Valor/Un. não pode ser negativo.");
    return;
+  }
+  {
+   const bl = pvProbForm.filter(x => x.bloqueia)[0];
+   if (bl) {
+    alert("⚠️ " + bl.t + "\n\nNão é possível gravar assim.");
+    return;
+   }
   }
   if (pvProbForm.length && !window.confirm(pvProbForm.map(x => "⚠️ " + x.t).join("\n\n") + "\n\nGravar assim mesmo?")) return;
   const {bruto: bruto, ...limpo} = pvForm;
