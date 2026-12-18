@@ -3300,6 +3300,75 @@ const nativoRede = () => {
  }
 };
 
+const MOLDURA_SEM_INFO = {
+ android: "1.4.0",
+ windows: "1.2.0"
+};
+
+const nativoInfo = () => {
+ try {
+  const c = typeof window !== "undefined" && window.Capacitor;
+  return c && c.isNativePlatform && c.isNativePlatform() && c.Plugins && c.Plugins.Info || null;
+ } catch (e) {
+  return null;
+ }
+};
+
+const verCurta = v => {
+ const m = String(v || "").trim().replace(/^v/i, "").match(/^\d+(\.\d+){0,2}/);
+ return m ? m[0] : "";
+};
+
+const numApp = () => verTela(APP_VER).replace(/^v/i, "");
+
+function sistemaInfo(verNativa) {
+ if (!ehNativo()) return {
+  rot: "Navegador",
+  num: numApp(),
+  txt: "Navegador " + numApp()
+ };
+ const plat = ehWindows() ? "windows" : "android", rot = ehWindows() ? "App Windows" : "App Android";
+ const v = verCurta(verNativa);
+ if (v) return {
+  rot: rot,
+  num: v,
+  txt: rot + " " + v
+ };
+ if (nativoRede()) return {
+  rot: rot,
+  num: MOLDURA_SEM_INFO[plat],
+  txt: rot + " " + MOLDURA_SEM_INFO[plat]
+ };
+ return {
+  rot: rot,
+  num: "",
+  txt: rot + " anterior à " + MOLDURA_SEM_INFO[plat]
+ };
+}
+
+let _verNativa = null;
+
+function verNativa() {
+ if (_verNativa) return _verNativa;
+ const I = nativoInfo();
+ if (!I || !I.versao) return _verNativa = Promise.resolve("");
+ return _verNativa = Promise.race([ Promise.resolve().then(() => I.versao()).then(r => verCurta(r && r.versao), () => ""), new Promise(ok => setTimeout(() => ok(""), 3e3)) ]).catch(() => "");
+}
+
+function useSistema() {
+ const [v, setV] = useState("");
+ useEffect(() => {
+  let vivo = true;
+  verNativa().then(x => {
+   if (vivo && x) setV(x);
+  });
+  return () => {
+   vivo = false;
+  };
+ }, []);
+ return sistemaInfo(v);
+}
+
 function yahooAviso() {
  if (nativoRede()) return {
   ok: true,
@@ -6174,7 +6243,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.12.0";
+const APP_VER = "v2.13.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -23171,6 +23240,8 @@ function ConfigPage({state: state, dispatch: dispatch, excluir: excluir, setExcl
 
         <${BackupBox} state=${state} dispatch=${dispatch} aberto=${!!sec.bkp} onToggle=${abre("bkp")}/>
 
+        <${SobreBox} aberto=${!!sec.sobre} onToggle=${abre("sobre")}/>
+
         <${RiscoBox} dispatch=${dispatch} aberto=${!!sec.risco} onToggle=${abre("risco")}
       excluir=${!!excluir} setExcluir=${setExcluir}/>
   </div>`;
@@ -23302,6 +23373,30 @@ function TravaBox({aberto: aberto, onToggle: onToggle}) {
         ${st.ligada && st.disponivel ? html`<button type="button" onClick=${bloqueia} className=${B}>🔒 Bloquear agora (para testar)</button>` : null}
         ${msg ? html`<p className=${"text-[11px] leading-relaxed " + (msg.c === "ok" ? "text-emerald-600" : "text-rose-500")}>${msg.t}</p>` : null}
       </div>`)}
+  </${Card}>`;
+}
+
+const APP_DATA = "18/12/2026";
+
+function SobreBox({aberto: aberto, onToggle: onToggle}) {
+ const sis = useSistema();
+ const L = (r, v) => html`<div className="flex items-baseline justify-between gap-3 text-xs border-b border-slate-100 py-1.5">
+    <span className="text-slate-500">${r}</span><span className="font-bold text-slate-700">${v}</span></div>`;
+ return html`<${Card} className="p-5 space-y-3">
+    <h3 className="font-bold text-slate-700 flex items-center gap-2 cursor-pointer select-none" onClick=${onToggle}>
+      <span className="w-7 h-7 bg-slate-100 rounded-lg flex items-center justify-center text-sm">ℹ️</span>
+      Sobre o InvestTrack
+      <span className="ml-auto text-xs text-slate-400 font-normal flex-shrink-0"> Versão ${numApp()} · ${sis.txt} ${aberto ? "▼" : "▶"}</span>
+    </h3>
+    ${aberto && html`<div className="space-y-3">
+      <div>
+        ${L("Versão", numApp() + " · " + APP_DATA)}
+        ${L(sis.rot, sis.num || sis.txt.slice(sis.rot.length + 1))}
+      </div>
+      <p className="text-[11px] text-slate-400 leading-relaxed">
+        <b>Versão</b> é a do aplicativo: telas, cálculos e IRPF. É a mesma no navegador, no app Android e no app
+        do Windows, e chega a todos sozinha. ${ehNativo() ? html`<b>${sis.rot}</b> é a da parte própria deste aparelho (${ehWindows() ? "Windows Hello, backup ao fechar, avisos do Windows" : "digital, backup automático, notificações"} e Yahoo Finance), e só muda quando a instalação nova traz um recurso desse tipo.` : html`No navegador não há parte própria do aparelho, então as duas linhas mostram o mesmo número.`}</p>
+    </div>`}
   </${Card}>`;
 }
 
@@ -23905,6 +24000,7 @@ function useSync(state, dispatch) {
 }
 
 function Sidebar({page: page, setPage: setPage, lastSync: lastSync, sync: sync, temDados: temDados}) {
+ const sis = useSistema();
  const simAtiva = useSimAtiva();
  const syncing = !!sync.ativo;
  const onSync = () => sync.roda("ALL");
@@ -24272,7 +24368,11 @@ function Sidebar({page: page, setPage: setPage, lastSync: lastSync, sync: sync, 
   color: "#334155",
   fontSize: 10,
   marginTop: "2px"
- }}>InvestTrack · ${verTela(APP_VER)}${APP_BUILD(temDados) ? " · " + APP_BUILD(temDados) : ""}</div>
+ }}>InvestTrack · Versão ${numApp()}</div>
+        <div style=${{
+  color: "#334155",
+  fontSize: 10
+ }}>${sis.txt}${APP_BUILD(temDados) ? " · " + APP_BUILD(temDados) : ""}</div>
       </div>`}
     </div>
   </aside>`;

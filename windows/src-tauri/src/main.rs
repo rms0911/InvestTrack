@@ -455,6 +455,13 @@ async fn rede_get(url: String) -> R {
     }
 }
 
+// §120 (1.2.1): a versão desta moldura, para a página mostrar ao lado da versão do app. Vem do
+// `version` que o robô passa ao `tauri build` (o arquivo windows/VERSAO). Só lê.
+#[tauri::command]
+fn info_versao(app: AppHandle) -> R {
+    Ok(json!({ "versao": app.package_info().version.to_string() }))
+}
+
 #[tauri::command]
 fn fechar_ok(app: AppHandle) {
     FECHANDO.store(true, Ordering::SeqCst);
@@ -481,6 +488,7 @@ fn main() {
             avisos_guardar,
             avisos_atrasados,
             rede_get,
+            info_versao,
             fechar_ok
         ])
         .setup(|app| {
