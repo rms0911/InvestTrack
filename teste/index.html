@@ -3651,8 +3651,39 @@ function marcaAlteracao(s, a, n, agora, por) {
  };
 }
 
+function sincQtdAuto(st, hoje) {
+ const pv = (st || {}).provents || {};
+ let mudou = false;
+ const out = {};
+ const ativo = {};
+ ((st || {}).assets || []).forEach(a => {
+  if (a) ativo[a.ticker] = a;
+ });
+ Object.keys(pv).forEach(tk => {
+  out[tk] = (pv[tk] || []).map(p => {
+   if (!p || !p.qtdAuto || !p.dataCom || !ativo[tk] || hoje > (p.dataPgto || p.dataCom)) return p;
+   const q = +posEmData(ativo[tk], st, p.dataCom).qty || 0;
+   if (Math.abs(q - (+p.qty || 0)) < 1e-9) return p;
+   mudou = true;
+   return {
+    ...p,
+    qty: String(q),
+    ...+p.valUn > 0 ? {
+     total: (q * +p.valUn).toFixed(2)
+    } : {}
+   };
+  });
+ });
+ return mudou ? {
+  ...st,
+  provents: out
+ } : st;
+}
+
 function reducerApp(s, a) {
- return marcaAlteracao(s, a, reducer(s, a), Date.now(), dispositivo());
+ let n = reducer(s, a);
+ if (n && s && (n.events !== s.events || n.provents !== s.provents)) n = sincQtdAuto(n, hojeISO());
+ return marcaAlteracao(s, a, n, Date.now(), dispositivo());
 }
 
 const SYNC_LS = "it_sync" + GAVETA_SUF;
@@ -6143,7 +6174,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.11.0";
+const APP_VER = "v2.12.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -9903,11 +9934,14 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    }
   }
   if (pvProbForm.length && !window.confirm(pvProbForm.map(x => "⚠️ " + x.t).join("\n\n") + "\n\nGravar assim mesmo?")) return;
-  const {bruto: bruto, ...limpo} = pvForm;
+  const {bruto: bruto, qtdEscolha: qtdEscolha, qtdAuto: qtdAuto, ...limpo} = pvForm;
   const payload = {
    ...limpo,
    valUn: pvUnLiq,
-   total: pvTotalAuto.toFixed(2)
+   total: pvTotalAuto.toFixed(2),
+   ...qtdAuto ? {
+    qtdAuto: true
+   } : {}
   };
   if (pvBrutoOn) {
    payload.brutoUn = pvUnDigitado;
@@ -9995,7 +10029,8 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    valUn: p.valUn || "",
    total: p.total || "",
    cond: p.cond || COND_AV,
-   bruto: false
+   bruto: false,
+   qtdAuto: !!p.qtdAuto
   });
   setTab("prov");
  };
@@ -10134,6 +10169,46 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  const CONDS_FILTRO = clsFiscal === "ACAO" ? [ COND_AV, COND_LF, COND_ET, COND_TR, LANC_FUTURO ] : CONDS;
  const hojeCond = hojeISO();
  const pvAuto = f => condAutoJSCP(f, hojeCond);
+ const pvQtdCls = clsFiscal === "ACAO" || clsFiscal === "FII";
+ const pvPosEm = d => +posEmData(asset, state, d).qty || 0;
+ const pvQtdUsa = f => pvQtdCls && f.tipo !== "B$" && !!f.dataCom;
+ const pvComAuto = f => {
+  f = pvAuto(f);
+  if (!pvQtdUsa(f)) return {
+   ...f,
+   qtdAuto: false
+  };
+  if (f.dataCom <= hojeCond) {
+   const q = pvPosEm(f.dataCom);
+   return {
+    ...f,
+    qtdAuto: false,
+    ...!(+f.qty > 0) && q > 0 ? {
+     qty: String(q)
+    } : {}
+   };
+  }
+  return f.qtdAuto ? {
+   ...f,
+   qty: String(pvPosEm(f.dataCom))
+  } : f;
+ };
+ const pvQtdAtual = pvQtdUsa(pvForm) && pvForm.dataCom > hojeCond ? pvPosEm(pvForm.dataCom) : 0;
+ const pvQtdEscolha = pvQtdUsa(pvForm) && pvForm.dataCom > hojeCond && !pvForm.qtdAuto && !(+pvForm.qty > 0) && pvForm.qtdEscolha !== "branco" ? html`<div className="mt-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900 leading-relaxed">
+      <p>A Data Com (${fDate(pvForm.dataCom)}) ainda não chegou. A quantidade:</p>
+      <div className="flex flex-wrap gap-2 mt-1.5">
+        ${pvQtdAtual > 0 ? html`<button type="button" onClick=${() => setPvForm({
+  ...pvForm,
+  qty: String(pvQtdAtual),
+  qtdAuto: true
+ })}
+          className="px-2 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 font-bold text-sky-800">🔄 Usar a atual (${fQtyVar(pvQtdAtual)}) e acompanhar a carteira</button>` : null}
+        <button type="button" onClick=${() => setPvForm({
+  ...pvForm,
+  qtdEscolha: "branco"
+ })}
+          className="px-2 py-1 rounded-lg bg-white border border-sky-200 hover:bg-sky-100 font-bold text-sky-800">Deixar em branco (⏰ na Data Com)</button>
+      </div></div>` : pvForm.qtdAuto ? html`<p className="mt-2 text-[11px] text-sky-700">🔄 A quantidade acompanha a carteira até a Data Com (${fDate(pvForm.dataCom)}), em qualquer operação. Digitar outra desliga.</p>` : null;
  const avisoCondDe = p => condAvisoLista(p, clsFiscal, hojeCond);
  const nCondAviso = provReg.filter(p => avisoCondDe(p)).length;
  const pvProbForm = (clsFiscal === "ACAO" || clsFiscal === "FII" ? condProblemas({
@@ -11783,12 +11858,15 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
   setPvForm(pvAuto({
    ...pvForm,
    tipo: t,
-   cond: l.indexOf(pvForm.cond) >= 0 ? pvForm.cond : COND_AV
+   cond: l.indexOf(pvForm.cond) >= 0 ? pvForm.cond : COND_AV,
+   ...t === "B$" ? {
+    qtdAuto: false
+   } : {}
   }));
  }}>
               ${pvTiposForm.map(k => html`<option key=${k} value=${k}>${TIPO_PV[k] || k}</option>`)}
             </select></div>
-          <div className="col-span-3"><label className=${LBL}>Data Com</label><input type="date" className=${INP} value=${pvForm.dataCom} onInput=${e => setPvForm(pvAuto({
+          <div className="col-span-3"><label className=${LBL}>Data Com</label><input type="date" className=${INP} value=${pvForm.dataCom} onInput=${e => setPvForm(pvComAuto({
   ...pvForm,
   dataCom: e.target.value
  }))}/></div>
@@ -11805,7 +11883,8 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
             </select></div>
           <div className="col-span-3"><label className=${LBL}>Quantidade</label><input type="number" step="any" className=${INP} value=${pvForm.qty} onInput=${e => setPvForm({
   ...pvForm,
-  qty: e.target.value
+  qty: e.target.value,
+  qtdAuto: false
  })}/></div>
           <div className="col-span-3 relative">${pvRotuloUn}<input type="number" step="any" className=${INP} value=${pvForm.valUn} onInput=${e => setPvForm({
   ...pvForm,
@@ -11814,6 +11893,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
           <div className="col-span-3"><label className=${LBL}>Total (auto)</label><input className=${INPRO} value=${fNum2(pvTotalAuto)} disabled/></div>
           <div className="col-span-3 flex gap-1"><button onClick=${addProvento} className=${"flex-1 text-white rounded-lg py-2 text-xs font-bold " + (editPv ? "bg-amber-500 hover:bg-amber-600" : "bg-emerald-600 hover:bg-emerald-700")}>${editPv ? "✓ Salvar" : "+ Adicionar"}</button>${editPv ? html`<button onClick=${resetPvForm} className="px-2 bg-slate-200 text-slate-500 rounded-lg text-xs font-bold hover:bg-slate-300">✕</button>` : null}</div>
         </div>
+        ${pvQtdEscolha}
         ${pvAvisoForm}
       </div>
       <div className="flex items-center gap-2 mb-2 flex-wrap">
@@ -11866,7 +11946,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
                   ${pd.indexOf(PEND_PGTO) >= 0 ? html`<${SeloPendencia} n=${1} titulo=${DICA_SEM_PGTO}/>` : fDate(p.dataPgto)}
                 </td>
                 <td className=${"px-2 py-1.5 text-right " + (pd.indexOf(PEND_QTD) >= 0 ? "bg-amber-50 text-amber-700 font-bold" : "text-slate-600")}>
-                  ${pd.indexOf(PEND_QTD) >= 0 ? html`<${SeloPendencia} n=${1} titulo=${dicaPend}/>` : fQtyVar(+p.qty || 0)}
+                  ${pd.indexOf(PEND_QTD) >= 0 ? html`<${SeloPendencia} n=${1} titulo=${dicaPend}/>` : fQtyVar(+p.qty || 0)}${p.qtdAuto ? html` <span title="Acompanha a carteira até a Data Com" className="cursor-help">🔄</span>` : null}
                 </td>
                                 <td className=${"px-2 py-1.5 text-right tabular-nums " + (pd.indexOf(PEND_VALOR) >= 0 ? "bg-amber-50 text-amber-700 font-bold" : "text-slate-500")}>
                   ${pd.indexOf(PEND_VALOR) >= 0 ? html`<${SeloPendencia} n=${1} titulo=${dicaPend}/>` : fNum5(+p.valUn || 0)}
