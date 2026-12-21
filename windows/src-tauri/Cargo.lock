@@ -1442,7 +1442,7 @@ dependencies = [
 
 [[package]]
 name = "investtrack"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "base64 0.22.1",
  "regex",

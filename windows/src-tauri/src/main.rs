@@ -9,6 +9,7 @@
 // automáticos antigos, e a trava mora AQUI (como no Java do Android, §92.3): só nome que case
 // exatamente "<prefixo>_auto_AAAA-MM-DD.json", só depois de gravar o do dia, nunca o recém-gravado.
 //
+// 1.2.2 (§121): os comandos ganharam permissão (build.rs + capabilities); antes o Tauri recusava todos.
 // 1.2.0 (§101): plugin "Rede" — o Yahoo Finance buscado por aqui, fora da regra de CORS.
 // 1.1.0 (§98): Windows Hello (plugin "Trava", a mesma conversa do Android) e avisos com o app
 // aberto (plugin "LocalNotifications" de faz de conta, por cima dos avisos do Windows).
