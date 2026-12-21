@@ -24,6 +24,9 @@ const cfg = path.join(process.env.APPDATA, "io.github.rms0911.investtrack");
 fs.mkdirSync(cfg, { recursive: true });
 fs.writeFileSync(path.join(cfg, "pastas.json"), JSON.stringify({ teste: pasta }));
 
+// A variável de ambiente nem sempre é aceita pelo WebView2; a política do registro, sim. Só no robô.
+if (process.env.CI) for (const raiz of ["HKLM", "HKCU"])
+  spawnSync("reg", ["add", raiz + "\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments", "/v", path.basename(exe), "/t", "REG_SZ", "/d", `--remote-debugging-port=${PORTA} --remote-allow-origins=*`, "/f"]);
 const app = spawn(exe, [], { stdio: "inherit", env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORTA} --remote-allow-origins=*` } });
 let saiu = false; app.on("exit", () => { saiu = true; });
 const sai = c => { if (!saiu) app.kill(); process.exit(c); };
@@ -34,7 +37,12 @@ for (let i = 0; i < 60 && !alvo; i++) {
   await dorme(1000);
   try { alvo = (await (await fetch(`http://127.0.0.1:${PORTA}/json`)).json()).find(x => x.type === "page" && x.url.startsWith("https://rms0911.github.io/InvestTrack/")); } catch {}
 }
-if (!alvo) { console.log("✗ a janela não abriu a página publicada"); sai(1); }
+if (!alvo) {
+  console.log("✗ a janela não abriu a página publicada (app " + (saiu ? "fechou" : "aberto") + ")");
+  try { console.log(await (await fetch(`http://127.0.0.1:${PORTA}/json`)).text()); } catch (e) { console.log("porta: " + (e.cause?.code || e)); }
+  console.log(spawnSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'investtrack|msedgewebview2' } | ForEach-Object { $_.Name + ' :: ' + $_.CommandLine }"], { encoding: "utf8" }).stdout);
+  sai(1);
+}
 const ws = new WebSocket(alvo.webSocketDebuggerUrl);
 await new Promise((ok, err) => { ws.onopen = ok; ws.onerror = err; });
 let n = 0; const espera = new Map();
