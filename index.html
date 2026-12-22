@@ -5006,6 +5006,12 @@ function calcPeso(a, assets, rates) {
  return tot > 0 ? toBRL(a, rates) / tot : 0;
 }
 
+const emQuar = a => !!(a && a.quar === true && a.type !== "EXTINTO");
+
+function pesoRisco(a, assets, rates) {
+ return calcPeso(a, emQuar(a) ? assets : (assets || []).filter(x => !emQuar(x)), rates);
+}
+
 function sinalColor(ratio) {
  if (ratio >= 1) return {
   bg: "#fee2e2",
@@ -5334,6 +5340,22 @@ function reducer(s, a) {
      ...x,
      limRisco: +v > 0 ? +v : 0
     } : x)
+   };
+  }
+
+ case "SET_QUAR":
+  {
+   const {id: id, v: v} = a.p;
+   return {
+    ...s,
+    assets: (s.assets || []).map(x => {
+     if (x.id !== id || !naSimulacao(x)) return x;
+     const {quar: quar, ...o} = x;
+     return v ? {
+      ...o,
+      quar: true
+     } : o;
+    })
    };
   }
 
@@ -6243,7 +6265,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.14.0";
+const APP_VER = "v2.15.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -6521,6 +6543,17 @@ function SignalBar({peso: peso, limite: limite, marca: marca}) {
     <span className="text-xs font-bold" style=${{
   color: c.text
  }}>${fPctAbs(peso)} / ${fPctAbs(limite)}</span>
+  </div>`;
+}
+
+const COR_QUAR = "#0369a1";
+
+function CelQuar({peso: peso, limite: limite}) {
+ return html`<div className="flex flex-col items-end gap-0.5" title=${"Em quarentena: fora do cálculo de pesos e limites. Limite guardado: " + fPctAbs(+limite || 0) + ". Para tirar, use a Simulação."}>
+    <span className="text-[10px] font-bold rounded-full px-1.5 py-0.5 whitespace-nowrap bg-sky-50" style=${{
+  color: COR_QUAR
+ }}>❄️ quarentena</span>
+    <span className="text-[10px] text-slate-400 whitespace-nowrap">${fPctAbs(peso)} da carteira</span>
   </div>`;
 }
 
@@ -9777,6 +9810,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
   });
   setEditEv(null);
  };
+ const confirmaCompraQuar = compra => !(compra && emQuar(ativoVivo)) || window.confirm(tk + " está em quarentena.\n\nA compra entra no patrimônio, mas o ativo continua fora do cálculo de pesos e limites. Para tirá-lo da quarentena, use a Simulação.\n\nLançar assim mesmo?");
  const addEvento = () => {
   if (travado) {
    alert("Ativo liquidado em modo somente-leitura. Use o cadeado 🔒 para habilitar a edição.");
@@ -9839,6 +9873,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     return;
    }
   }
+  if (!confirmaCompraQuar(!editEv && evForm.tipo === "C")) return;
   if (isETF) {
    const precisaPxEtf = evForm.tipo === "C" || evForm.tipo === "V";
    if (precisaPxEtf && (evForm.px === "" || +evForm.px <= 0)) {
@@ -10732,7 +10767,8 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     origem: asset.type,
     liquidadoEm: dataLiquida,
     qty: 0,
-    curPx: 0
+    curPx: 0,
+    quar: false
    }
   });
   onClose();
@@ -11544,6 +11580,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    const pareceLiquido = Math.abs(valFinal - rfPos.liquido) <= rfPos.liquido * .01 && valFinal < rfPos.bruto * .999;
    if (pareceLiquido && !window.confirm("Este valor é praticamente igual ao LÍQUIDO que o app já calculou (" + fBRL(rfPos.liquido) + ").\n\n" + "O campo pede o valor BRUTO: o IR e a custódia são descontados por cima dele. " + "Lançando o líquido, o imposto é cobrado duas vezes.\n\n" + "Para um título levado até o vencimento, o certo é deixar o valor em branco — " + "o app usa a curva na data.\n\nLançar assim mesmo?")) return;
   }
+  if (!confirmaCompraQuar(!editRf && rfTipoEv === "A")) return;
   const p = {
    tipo: rfTipoEv,
    data: rfForm.data,
@@ -15037,6 +15074,8 @@ function Dashboard({state: state}) {
   </div>`;
 }
 
+const SETOR_QUAR = "❄️ Quarentena";
+
 function AssetTable({type: assetType, state: state, dispatch: dispatch, excluir: excluir}) {
  const hojeCarteira = hojeISO();
  const {assets: assets, rates: rates} = state;
@@ -15065,9 +15104,12 @@ function AssetTable({type: assetType, state: state, dispatch: dispatch, excluir:
   const g = {};
   list.forEach(a => {
    const s = porOrigem ? ORIGEM_LABEL[a.origem] || "Outros" : a.sector || "Outros";
+   if (emQuar(a)) return;
    if (!g[s]) g[s] = [];
    g[s].push(a);
   });
+  const q = list.filter(emQuar);
+  if (q.length) g[SETOR_QUAR] = q;
   return g;
  }, [ list, assetType ]);
  const totals = useMemo(() => {
@@ -15111,14 +15153,15 @@ function AssetTable({type: assetType, state: state, dispatch: dispatch, excluir:
         <div className="it-sec-lbl flex items-center gap-2">
           <span className="text-slate-300 text-xs">${col[sector] ? "▶" : "▼"}</span>
           <span className="text-xs font-bold uppercase tracking-widest" style=${{
-  color: T.color
+  color: sector === SETOR_QUAR ? COR_QUAR : T.color
  }}>${sector}</span>
           <span className="text-xs text-slate-300">· ${sAssets.length}</span>
+          ${sector === SETOR_QUAR ? html`<span className="text-xs text-slate-400">· ${fBRL(sAssets.reduce((t, a) => t + toBRL(a, rates), 0))} · fora do cálculo de pesos</span>` : null}
         </div>
       </td>
     </tr>`, ...col[sector] ? [] : sAssets.map(a => {
   const {inv: inv, cur: cur, res: res, pct: pct} = pnl(a), r = rates[T.cur] || 1;
-  const peso = calcPeso(a, dAssets, rates);
+  const peso = pesoRisco(a, dAssets, rates);
   const sinalRatio = a.limRisco ? peso / a.limRisco : 0;
   const sc = sinalColor(sinalRatio);
   const isEtfDual = a.type === "ETF_IR" || a.type === "ETF_US";
@@ -15146,7 +15189,7 @@ function AssetTable({type: assetType, state: state, dispatch: dispatch, excluir:
           <span className="block text-[10px] text-slate-400 font-normal">${rfLiqTxt}</span>
         </td>
         <td className="px-2 py-2 text-right"><${Delta} v=${resRS} pct=${pctRS}/></td>
-        <td className="px-2 py-2"><${SignalBar} peso=${peso} limite=${a.limRisco || 0} marca=${marcaAlvo(elastDe(state, a))}/></td>
+        <td className="px-2 py-2">${emQuar(a) ? html`<${CelQuar} peso=${peso} limite=${a.limRisco}/>` : html`<${SignalBar} peso=${peso} limite=${a.limRisco || 0} marca=${marcaAlvo(elastDe(state, a))}/>`}</td>
       </${Fragment}>`;
   const celulasValor = assetType === "EXTINTO" ? html`<td className="px-2 py-2 text-right text-xs text-slate-400 whitespace-nowrap" colSpan=${6}>${a.liquidadoEm ? "Liquidado em " + fDate(a.liquidadoEm) : "Sem posição"}</td>` : ehRF ? celValRF : html`<${Fragment}>
         <td className="px-2 py-2 text-right text-sm text-slate-500">${pmedioCell}</td>
@@ -15154,10 +15197,12 @@ function AssetTable({type: assetType, state: state, dispatch: dispatch, excluir:
         <td className="px-2 py-2 text-right text-sm text-slate-500">${aplicadoCell}</td>
         <td className="px-2 py-2 text-right text-sm font-semibold text-slate-700">${atualCell}</td>
         <td className="px-2 py-2 text-right"><${Delta} v=${resRS} pct=${pctRS}/></td>
-        <td className="px-2 py-2"><${SignalBar} peso=${peso} limite=${a.limRisco || 0} marca=${marcaAlvo(elastDe(state, a))}/></td>
+        <td className="px-2 py-2">${emQuar(a) ? html`<${CelQuar} peso=${peso} limite=${a.limRisco}/>` : html`<${SignalBar} peso=${peso} limite=${a.limRisco || 0} marca=${marcaAlvo(elastDe(state, a))}/>`}</td>
       </${Fragment}>`;
   const pendAtivo = contaPendAtivo(a, state, hojeCarteira);
-  return html`<tr key=${a.id} className="border-b border-slate-50 hover:bg-blue-50/20 transition-colors">
+  return html`<tr key=${a.id} className="border-b border-slate-50 hover:bg-blue-50/20 transition-colors" style=${emQuar(a) ? {
+   opacity: .65
+  } : null}>
         
         <td className="px-2 py-2 it-tk">
           <div className="flex items-center gap-1.5">
@@ -19714,8 +19759,8 @@ function ReportsPage({state: state}) {
   ...pnl(a)
  })).sort((a, b) => b.pct - a.pct), [ assets ]);
  const alerts = useMemo(() => assets.map(a => {
-  const peso = calcPeso(a, assets, rates);
-  const ratio = a.limRisco ? peso / a.limRisco : 0;
+  const peso = pesoRisco(a, assets, rates);
+  const ratio = a.limRisco && !emQuar(a) ? peso / a.limRisco : 0;
   return {
    ...a,
    peso: peso,
@@ -19949,11 +19994,11 @@ function ReportsPage({state: state}) {
           </thead>
           <tbody className="divide-y divide-slate-50">
             ${ranked.map((a, i) => {
-  const T = AT[a.type], r = rates[T?.cur] || 1, peso = calcPeso(a, assets, rates);
+  const T = AT[a.type], r = rates[T?.cur] || 1, peso = pesoRisco(a, assets, rates);
   return html`
               <tr key=${a.id} className="hover:bg-slate-50">
                 <td className="px-2 py-2.5 text-xs font-bold text-slate-200 w-8">${i + 1}</td>
-                <td className="px-2 py-2.5 font-black text-sm text-slate-800">${a.ticker}</td>
+                <td className="px-2 py-2.5 font-black text-sm text-slate-800">${a.ticker}${emQuar(a) ? " ❄️" : ""}</td>
                 <td className="px-2 py-2.5"><${Badge} type=${a.type}/></td>
                 <td className="px-2 py-2.5"><${CBadge} v=${a.caract}/></td>
                 <td className="px-2 py-2.5 text-right text-sm text-slate-500">${fNum(a.qty)}</td>
@@ -19963,7 +20008,7 @@ function ReportsPage({state: state}) {
                 <td className="px-2 py-2.5 text-right text-sm font-semibold text-slate-700">${fBRL(a.cur * r)}</td>
                 <td className=${`px-2 py-2.5 text-right text-sm font-bold ${a.res >= 0 ? "text-emerald-600" : "text-red-500"}`}>${a.res >= 0 ? "+" : ""}${fBRL(a.res * r)}</td>
                 <td className=${`px-2 py-2.5 text-right text-sm font-black ${a.pct >= 0 ? "text-emerald-600" : "text-red-500"}`}>${fPct(a.pct)}</td>
-                <td className="px-2 py-2.5 text-right"><${SignalBar} peso=${peso} limite=${a.limRisco || 0} marca=${marcaAlvo(elastDe(state, a))}/></td>
+                <td className="px-2 py-2.5 text-right">${emQuar(a) ? html`<${CelQuar} peso=${peso} limite=${a.limRisco}/>` : html`<${SignalBar} peso=${peso} limite=${a.limRisco || 0} marca=${marcaAlvo(elastDe(state, a))}/>`}</td>
               </tr>`;
  })}
           </tbody>
@@ -20071,7 +20116,7 @@ function avisaSimMudou() {
  } catch (e) {}
 }
 
-const SIM_CONTEUDO = [ "sims", "lims", "novos", "usd", "caixa" ];
+const SIM_CONTEUDO = [ "sims", "lims", "novos", "usd", "caixa", "quar" ];
 
 function gravaSimDraft(campo, valor) {
  if (SIM_CONTEUDO.indexOf(campo) >= 0 && JSON.stringify(SIM_DRAFT[campo]) !== JSON.stringify(valor)) {
@@ -20109,6 +20154,7 @@ function simTemAlgo(p) {
  if (!p) return false;
  if (Array.isArray(p.novos) && p.novos.length) return true;
  if (p.lims && typeof p.lims === "object" && Object.keys(p.lims).length) return true;
+ if (p.quar && typeof p.quar === "object" && Object.keys(p.quar).length) return true;
  if (p.sims && typeof p.sims === "object" && Object.values(p.sims).some(x => x && (simQtd(null, x.qty) !== 0 || x.px !== undefined && x.px !== ""))) return true;
  return naoNeg(numBR(p.usd)) > 0;
 }
@@ -20118,7 +20164,8 @@ const SIM_TIPO = {
  lims: "obj",
  novos: "arr",
  usd: "str",
- caixa: "str"
+ caixa: "str",
+ quar: "obj"
 };
 
 function simAplicaPacote(p, origem) {
@@ -20311,6 +20358,16 @@ const simLimAlterado = (lims, a) => !!lims && !!a && lims[a.id] !== undefined &&
 
 const simLimEf = (lims, a) => lims && a && lims[a.id] !== undefined ? naoNeg(lims[a.id]) : +(a && a.limRisco) || 0;
 
+const simQuarEf = (qs, a) => !!a && !a._novo && (qs && qs[a.id] !== undefined ? !!qs[a.id] : emQuar(a));
+
+function simQuarNovo(qs, a, v) {
+ const o = {
+  ...qs && typeof qs === "object" && !Array.isArray(qs) ? qs : {}
+ };
+ if (!!v === emQuar(a)) delete o[a.id]; else o[a.id] = !!v;
+ return o;
+}
+
 function simLimNovo(lims, id, txt, real) {
  const v = txt === "" ? 0 : naoNeg(numBR(txt) / 100);
  const o = {
@@ -20443,7 +20500,7 @@ function simNovoValida(f, ativosSim, novos, todosAtivos) {
  };
 }
 
-function simAlteracoes(todos, sims, lims, pads, usdAlt, desc) {
+function simAlteracoes(todos, sims, lims, pads, usdAlt, desc, quar) {
  const porAtivo = {}, porClasse = {};
  let algum = false;
  (todos || []).forEach(a => {
@@ -20451,25 +20508,29 @@ function simAlteracoes(todos, sims, lims, pads, usdAlt, desc) {
   const sv = (sims || {})[a.id] || {};
   const q = simQtd(a, sv.qty) !== 0;
   const p = !a._novo && simPxAlterado(sv.px, (pads || {})[a.id]);
-  const l = !a._novo && (simLimAlterado(lims, a) || (((desc || {}).d || {})[a.id] || 0) > 1e-12);
+  const z = simQuarEf(quar, a), k = !a._novo && z !== emQuar(a);
+  const l = !a._novo && !z && (simLimAlterado(lims, a) || (((desc || {}).d || {})[a.id] || 0) > 1e-12);
   const u = !!usdAlt && (AT[a.type] || {}).cur === "USD";
   porAtivo[a.id] = {
    qty: q,
    px: p,
    lim: l,
-   novo: !!a._novo
+   novo: !!a._novo,
+   quar: k
   };
-  if (a._novo || q || p || l || u) {
+  if (a._novo || q || p || l || u || k) {
    porClasse[a.type] = true;
    algum = true;
   }
  });
  const limCarteira = (todos || []).filter(a => a && !a._novo && porAtivo[a.id].lim).map(a => a.id);
+ const quarCarteira = (todos || []).filter(a => a && porAtivo[a.id].quar).map(a => a.id);
  return {
   porAtivo: porAtivo,
   porClasse: porClasse,
   algum: algum,
-  limCarteira: limCarteira
+  limCarteira: limCarteira,
+  quarCarteira: quarCarteira
  };
 }
 
@@ -20676,6 +20737,9 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
  const [limSimR, setLimSim] = useRascunhoSim("lims", {});
  const [novosR, setNovos] = useRascunhoSim("novos", []);
  const [novoAberto, setNovoAberto] = useRascunhoSim("novoAberto", false);
+ const [quarSimR, setQuarSim] = useRascunhoSim("quar", {});
+ const quarSim = quarSimR && typeof quarSimR === "object" && !Array.isArray(quarSimR) ? quarSimR : {};
+ const cong = a => simQuarEf(quarSim, a);
  const limSim = limSimR && typeof limSimR === "object" && !Array.isArray(limSimR) ? limSimR : {};
  const novos = Array.isArray(novosR) ? novosR : [];
  const INP = "w-full border border-slate-200 rounded-xl px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300 bg-slate-50 text-right";
@@ -20712,8 +20776,8 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
  const caixaNum = numBR(caixa);
  const novosAt = useMemo(() => simNovosComoAtivos(novos, sims), [ novos, sims ]);
  const todos = useMemo(() => assets.concat(novosAt), [ assets, novosAt ]);
- const desc = useMemo(() => simDescontos(assets, novosAt, limSim), [ assets, novosAt, limSim ]);
- const limEf = a => simLimFinal(limSim, desc, a);
+ const desc = useMemo(() => simDescontos(assets.filter(a => !cong(a)), novosAt, limSim), [ assets, novosAt, limSim, quarSimR ]);
+ const limEf = a => cong(a) ? 0 : simLimFinal(limSim, desc, a);
  const elastSim = useMemo(() => simElast(state.elastCfg, assets), [ state.elastCfg, assets ]);
  const stEl = {
   elastCfg: elastSim
@@ -20785,13 +20849,16 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
  const porInv = basePeso === "investido";
  const vlNow = r => +(porInv ? r.invBRL : r.valBRL) || 0;
  const vlNew = r => +(porInv ? r.newInvBRL : r.newValBRL) || 0;
- const totNow = todos.reduce((s, a) => s + vlNow(calc.byA[a.id] || {}), 0);
- const totNew = todos.reduce((s, a) => s + vlNew(calc.byA[a.id] || {}), 0);
+ const somaV = (l, f) => l.reduce((s, a) => s + f(calc.byA[a.id] || {}), 0);
+ const vivosT = todos.filter(a => !cong(a)), congT = todos.filter(cong);
+ const totNow = somaV(vivosT, vlNow);
+ const totNew = somaV(vivosT, vlNew);
+ const congNow = somaV(congT, vlNow), congNew = somaV(congT, vlNew);
  const fech = calibragemLimites(todos.map(a => ({
   ...a,
   limRisco: limEf(a)
  })), elastSim);
- const elCls = [ ...new Set(todos.map(a => a.type)) ].map(k => elastDe(stEl, k));
+ const elCls = [ ...new Set(vivosT.map(a => a.type)) ].map(k => elastDe(stEl, k));
  const elUnica = elCls.length && elCls.every(e => e === elCls[0]) ? elCls[0] : null;
  const pesoTot = totNew > 0 ? 1 : 0;
  const difPP = Math.abs(fech.dif) * 100;
@@ -20807,7 +20874,11 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
  todos.forEach(a => {
   pads[a.id] = (calc.byA[a.id] || {}).pxPad;
  });
- const alt = simAlteracoes(todos, sims, limSim, pads, usdAlt, desc);
+ const alt = simAlteracoes(todos, sims, limSim, pads, usdAlt, desc, quarSim);
+ const setQuar = (a, v) => {
+  fimLim(a.id);
+  setQuarSim(m => simQuarNovo(m, a, v));
+ };
  const emSim = alt.algum;
  useEffect(() => {
   if (!!SIM_DRAFT.ativa !== emSim) gravaSimDraft("ativa", emSim);
@@ -20820,15 +20891,24 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
   setNovos([]);
   setUsdSim("");
   setLimDraft({});
+  setQuarSim({});
  };
  const gravaLimites = () => {
-  const ids = alt.limCarteira;
-  if (!ids.length) return;
+  const ids = alt.limCarteira, qIds = alt.quarCarteira;
+  if (!ids.length && !qIds.length) return;
+  const ativoDe = id => assets.filter(x => x.id === id)[0] || {
+   id: id
+  };
+  const detQ = qIds.map(id => {
+   const a = ativoDe(id);
+   return "❄️ " + (a.ticker || id) + (cong(a) ? ": entra em quarentena (limite de " + fPctAbs(+a.limRisco || 0) + " guardado)" : ": sai da quarentena (limite volta a " + fPctAbs(limEf(a)) + ")");
+  });
   const det = ids.map(id => {
    const a = assets.filter(x => x.id === id)[0] || {};
    return (a.ticker || id) + ": " + fPctAbs(+a.limRisco || 0) + " → " + fPctAbs(limEf(a));
   });
-  if (!window.confirm("Gravar na carteira " + (ids.length === 1 ? "o limite simulado" : "os " + ids.length + " limites simulados") + "?\n\n" + det.join("\n") + "\n\nPassam a valer no Painel, na Carteira e no backup.")) return;
+  const oQue = [ ids.length ? ids.length === 1 ? "o limite simulado" : "os " + ids.length + " limites simulados" : "", qIds.length ? "a quarentena" : "" ].filter(Boolean).join(" e ");
+  if (!window.confirm("Gravar na carteira " + oQue + "?\n\n" + detQ.concat(det).join("\n") + "\n\nPassam a valer no Painel, na Carteira e no backup.")) return;
   const vals = {};
   ids.forEach(id => {
    vals[id] = limEf(assets.filter(x => x.id === id)[0] || {
@@ -20842,18 +20922,33 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
     v: vals[id]
    }
   }));
+  const some = ids.concat(qIds);
+  qIds.forEach(id => dispatch({
+   type: "SET_QUAR",
+   p: {
+    id: id,
+    v: cong(ativoDe(id))
+   }
+  }));
+  setQuarSim(m => {
+   const o = {
+    ...m
+   };
+   qIds.forEach(id => delete o[id]);
+   return o;
+  });
   setLimSim(m => {
    const o = {
     ...m
    };
-   ids.forEach(id => delete o[id]);
+   some.forEach(id => delete o[id]);
    return o;
   });
   setLimDraft(d => {
    const o = {
     ...d
    };
-   ids.forEach(id => delete o[id]);
+   some.forEach(id => delete o[id]);
    return o;
   });
   if (novos.some(x => x.adj)) setNovos(l => (Array.isArray(l) ? l : []).map(x => x.adj ? {
@@ -21092,7 +21187,13 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
   const clsLP = clsCur - clsInv;
   const clsLPPct = clsInv ? clsLP / clsInv : 0;
   const corCls = clsLP >= 0 ? "#059669" : "#dc2626";
-  const somaPeso = grp.reduce((s, a) => s + (totNew > 0 ? vlNew(calc.byA[a.id] || {}) / totNew : 0), 0);
+  const vivos = grp.filter(a => !cong(a)), congs = grp.filter(cong);
+  const clsCong = congs.reduce((s, a) => s + (+(calc.byA[a.id] || {}).valBRL || 0), 0);
+  const linhasGrp = congs.length ? vivos.concat([ {
+   _cab: true,
+   id: "quar-" + tk
+  } ], congs) : vivos;
+  const somaPeso = vivos.reduce((s, a) => s + (totNew > 0 ? vlNew(calc.byA[a.id] || {}) / totNew : 0), 0);
   const somaLim = grp.reduce((s, a) => s + limEf(a), 0);
   const avgSig = somaLim > 0 ? somaPeso / somaLim : 0;
   const csc = sinalColor(avgSig);
@@ -21146,6 +21247,14 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
               <span className="text-[9px] font-bold text-rose-400 uppercase tracking-wide">A Vender</span>
               <span className="text-xs font-black text-red-600 tabular-nums">${fBRL(clsVenda)}</span>
             </div>`}
+            ${congs.length > 0 && html`<div className="flex flex-col leading-tight flex-shrink-0" title="Total em quarentena nesta classe — fora do cálculo de pesos e limites">
+              <span className="text-[9px] font-bold uppercase tracking-wide" style=${{
+   color: COR_QUAR
+  }}>❄️ Quarentena (${congs.length})</span>
+              <span className="text-xs font-black tabular-nums" style=${{
+   color: COR_QUAR
+  }}>${fBRL(clsCong)}</span>
+            </div>`}
           </div>
           ${somaLim > 0 && html`<div className="flex items-center gap-1.5 ml-3 flex-shrink-0" title=${dicaCls}>
             <${BarraRisco} sinal=${avgSig} largura=${"64px"} marca=${mCls}/>
@@ -21186,7 +21295,12 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
-              ${grp.map(a => {
+              ${linhasGrp.map(a => {
+   if (a._cab) return html`<tr key=${a.id} className="bg-sky-50"><td colSpan=${16} className="px-3 py-1.5 text-[11px] font-bold" style=${{
+    color: COR_QUAR
+   }}>
+                  ❄️ Quarentena · ${congs.length} · ${fBRL(clsCong)} <span className="font-semibold text-slate-400">· fora do cálculo de pesos e limites</span></td></tr>`;
+   const fz = cong(a);
    const s = sims[a.id] || {};
    const r = calc.byA[a.id] || {
     newQty: a.qty,
@@ -21198,8 +21312,9 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
     newLpPct: 0
    };
    const pxTxt = s.px !== undefined ? s.px : (r.pxPad !== undefined ? r.pxPad : a.curPx).toFixed(2);
-   const pNow = totNow > 0 ? vlNow(r) / totNow : 0;
-   const pNew = totNew > 0 ? vlNew(r) / totNew : 0;
+   const bNow = totNow + (fz ? congNow : 0), bNew = totNew + (fz ? congNew : 0);
+   const pNow = bNow > 0 ? vlNow(r) / bNow : 0;
+   const pNew = bNew > 0 ? vlNew(r) / bNew : 0;
    const lim = limEf(a);
    const sig = lim ? pNew / lim : 0;
    const altA = alt.porAtivo[a.id] || {};
@@ -21214,12 +21329,14 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
    const corLp = r.lp >= 0 ? "#059669" : "#dc2626";
    const corLpN = r.newLp >= 0 ? "#059669" : "#dc2626";
    const autoAj = !novo && (desc.d[a.id] || 0) > 1e-12;
-   const limTxt = !autoAj && limDraft[a.id] !== undefined ? limDraft[a.id] : lim ? +(lim * 100).toFixed(4) : "";
+   const limTxt = fz ? +a.limRisco || 0 ? +((+a.limRisco || 0) * 100).toFixed(4) : "" : !autoAj && limDraft[a.id] !== undefined ? limDraft[a.id] : lim ? +(lim * 100).toFixed(4) : "";
    const alvoA = alvoRisco(lim, eCls);
    const dicaLim = "Limite de risco: teto aceito para o ativo. " + (eCls > 0 ? "Com elasticidade de " + fElast(eCls) + "% em " + T.label + ", a posição pretendida é o limite ÷ (1 + " + fElast(eCls) + "%) — " : "Sem elasticidade (0%) em " + T.label + ", a posição pretendida é o próprio limite — ") + (lim ? fPctAbs(lim) + " de teto = " + fPctAbs(alvoA) + " de alvo." : "defina um valor.");
    const pctCompra = vende ? calc.vendas > 0 ? r.venda / calc.vendas : 0 : calc.extra > 0 ? r.cost / calc.extra : 0;
    const pctCaixa = caixaNum > 0 ? r.cost / caixaNum : 0;
-   return html`<tr key=${a.id} className=${"hover:bg-slate-50 " + (vende ? "bg-red-50" : hasSim ? "bg-blue-50/20" : "")}>
+   return html`<tr key=${a.id} className=${"hover:bg-slate-50 " + (vende ? "bg-red-50" : hasSim ? "bg-blue-50/20" : "")} style=${fz ? {
+    opacity: .75
+   } : null}>
                   <td className="px-3 py-2.5" style=${novo ? {
     borderLeft: "4px solid " + COR_SIM_NOVO
    } : null}>
@@ -21231,6 +21348,12 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
     verticalAlign: "middle"
    }}>${a._liq ? "liquidado · simulado" : "simulado"}</span>`}</div>
                     <div className="text-xs text-slate-300">${a.name}</div>
+                    ${!novo && html`<button type="button" onClick=${() => setQuar(a, !fz)}
+                      title=${fz ? "Volta a contar nos pesos e limites, com o limite guardado" : "Tira do cálculo de pesos e limites; continua no patrimônio. Só vale na carteira depois de Gravar"}
+                      className="mt-1 text-[10px] font-bold rounded-lg px-2 py-1 border border-slate-200 bg-white whitespace-nowrap" style=${{
+    color: COR_QUAR
+   }}>${fz ? "↩ Tirar da quarentena" : "❄️ Quarentena"}</button>`}
+                    ${altA.quar && html`<span className="block text-[10px] font-bold text-amber-600 mt-0.5">${fz ? "simulado · na carteira está ativo" : "simulado · na carteira está em quarentena"}</span>`}
                   </td>
                   <td className="px-3 py-2.5 text-right text-sm text-slate-600 tabular-nums">${novo ? traco : r.ehRF ? r.rfPorQtd ? fNum2(r.rfQtd) : html`<span className="text-slate-300" title="Título lançado em reais, sem quantidade — CDB, LCI e afins não têm PU">—</span>` : tk === "CRIPTO" ? fNum8(a.qty) : fNum(a.qty)}</td>
                   <td className="px-3 py-2.5 text-right text-sm font-semibold tabular-nums">${fCur(r.ehRF ? r.rfPuAtual : a.curPx, T.cur)}</td>
@@ -21270,6 +21393,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
     } : {}
    }}/>
                     ${r.excede && html`<span className="block text-[10px] font-bold text-red-600" title="A conta usa a venda total do que você tem">⚠ você tem ${temTxt}</span>`}
+                    ${fz && (r.qB || 0) > 0 && html`<span className="block text-[10px] font-bold text-amber-600" title="A compra não muda os pesos enquanto o ativo estiver em quarentena">⚠ em quarentena</span>`}
                   </td>
                   <td className="px-2 py-2 bg-blue-50/30 text-right">
                     <input type="number" step="0.01" min="0"
@@ -21295,9 +21419,9 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
                     ${hasSim ? html`<span className=${"font-bold " + corOp}>${fPctAbs(pctCompra)}</span>` : html`<span className="text-slate-200">—</span>`}
                     ${hasSim && !vende && caixaNum > 0 && html`<span className="block text-[10px] text-slate-400">${fPctAbs(pctCaixa)} do caixa</span>`}
                   </td>
-                  <td className="px-3 py-2.5 text-right text-xs text-slate-500 tabular-nums">${novo ? traco : fPctAbs(pNow)}</td>
+                  <td className="px-3 py-2.5 text-right text-xs text-slate-500 tabular-nums">${novo ? traco : fPctAbs(pNow)}${fz && html`<span className="block text-[10px] text-slate-400 whitespace-nowrap">da carteira</span>`}</td>
                   <td className="px-3 py-2.5 text-right text-xs font-bold tabular-nums whitespace-nowrap" style=${{
-    color: hasSim ? sc.text : "#94a3b8"
+    color: hasSim && !fz ? sc.text : "#94a3b8"
    }}>
                     ${fPctAbs(pNew)}
                     ${hasSim && html`<span className="text-xs" style=${{
@@ -21305,7 +21429,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
    }}> ${pNew > pNow ? "▲" : "▼"}</span>`}
                   </td>
                   <td className="px-2 py-2 bg-amber-50/30 text-right" title=${dicaLim}>
-                    <input type="number" step="0.5" min="0" max="100" value=${limTxt} placeholder="0" disabled=${autoAj}
+                    <input type="number" step="0.5" min="0" max="100" value=${limTxt} placeholder="0" disabled=${autoAj || fz}
                       onKeyDown=${bloqueiaNeg} onInput=${e => {
     const v = aceitaNaoNeg(e, limTxt);
     if (v !== null) setLim(a, v);
@@ -21316,11 +21440,19 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
     background: "#fdf4ff",
     borderColor: "#f0abfc",
     color: COR_SIM_NOVO
+   } : fz ? {
+    width: "72px",
+    display: "inline-block",
+    background: "#f1f5f9",
+    borderColor: "#e2e8f0",
+    color: "#94a3b8"
    } : {
     width: "72px",
     display: "inline-block"
    }}/>
-                    <span className="block text-[10px] text-slate-400 mt-0.5">alvo ${fPctAbs(alvoA)}</span>
+                    ${fz ? html`<span className="block text-[10px] font-bold mt-0.5 whitespace-nowrap" style=${{
+    color: COR_QUAR
+   }} title="O limite volta quando o ativo sair da quarentena">❄️ guardado</span>` : html`<span className="block text-[10px] text-slate-400 mt-0.5">alvo ${fPctAbs(alvoA)}</span>`}
                     ${autoAj && html`<span className="block text-[10px] font-bold" style=${{
     color: COR_SIM_NOVO
    }} title="Desconto do ajuste automático de um ativo novo — desmarque a caixa no submenu para editar">ajuste automático</span>`}
@@ -21356,6 +21488,10 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
         <div className="flex-shrink-0 flex flex-col leading-tight">
           <span className="font-bold text-slate-700 text-sm">Total da carteira</span>
           <span className="text-[10px] text-slate-400">${fechNota}</span>
+          ${congT.length > 0 && html`<span className="text-[10px] font-bold" style=${{
+  color: COR_QUAR
+ }} title="Em quarentena: no patrimônio, mas fora do cálculo de pesos e limites">❄️ ${congT.length} em quarentena · ${fPctAbs(congNew + totNew > 0 ? congNew / (congNew + totNew) : 0)} da carteira</span>`}
+          ${congT.length > 0 && !fech.ok && fech.dif < 0 && html`<span className="text-[10px] font-bold text-red-600">${difPP.toFixed(1).replace(".", ",")} pp de limite livres para distribuir</span>`}
         </div>
         ${emSim && html`<div className="flex-1 flex justify-center min-w-0">
           <span className="text-[11px] font-bold rounded-lg px-3 py-1 border text-center leading-tight whitespace-nowrap text-amber-700 bg-amber-50 border-amber-300"
@@ -21372,10 +21508,11 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
           <span className="text-xs text-transparent select-none" aria-hidden="true">▶</span>
         </div>
       </div>
-      ${alt.limCarteira.length > 0 && html`<div className="px-4 py-2 flex items-center gap-3 flex-wrap border-t border-amber-100 bg-amber-50/60">
-        <span className="text-[11px] text-amber-800">${alt.limCarteira.length === 1 ? "1 limite da carteira simulado" : alt.limCarteira.length + " limites da carteira simulados"}${novos.length ? " · os ativos fora da carteira não são gravados" : ""}</span>
-        <button onClick=${gravaLimites}
-          className="ml-auto px-3 py-1.5 rounded-lg text-xs font-bold border border-amber-300 bg-white text-amber-700 hover:bg-amber-100 whitespace-nowrap">Gravar limites na carteira</button>
+      ${(alt.limCarteira.length > 0 || alt.quarCarteira.length > 0) && html`<div className="px-4 py-2 flex items-center gap-3 flex-wrap border-t border-amber-100 bg-amber-50/60">
+        <span className="text-[11px] text-amber-800">${[ alt.limCarteira.length ? alt.limCarteira.length === 1 ? "1 limite da carteira simulado" : alt.limCarteira.length + " limites da carteira simulados" : "", alt.quarCarteira.length ? "❄️ " + (alt.quarCarteira.length === 1 ? "1 mudança" : alt.quarCarteira.length + " mudanças") + " de quarentena" : "" ].filter(Boolean).join(" · ")}${novos.length ? " · os ativos fora da carteira não são gravados" : ""}</span>
+        ${alt.quarCarteira.length > 0 ? html`<button onClick=${gravaLimites}
+          className="ml-auto px-3 py-1.5 rounded-lg text-xs font-bold border border-amber-300 bg-white text-amber-700 hover:bg-amber-100 whitespace-nowrap">${alt.limCarteira.length ? "Gravar limites e quarentena" : "Gravar quarentena"} na carteira</button>` : html`<button onClick=${gravaLimites}
+          className="ml-auto px-3 py-1.5 rounded-lg text-xs font-bold border border-amber-300 bg-white text-amber-700 hover:bg-amber-100 whitespace-nowrap">Gravar limites na carteira</button>`}
       </div>`}
     </${Card}>`}
   </div>`;
@@ -23400,7 +23537,7 @@ function TravaBox({aberto: aberto, onToggle: onToggle}) {
   </${Card}>`;
 }
 
-const APP_DATA = "21/12/2026";
+const APP_DATA = "22/12/2026";
 
 function SobreBox({aberto: aberto, onToggle: onToggle}) {
  const sis = useSistema();
