@@ -868,7 +868,7 @@ const COM_OPS = {
  RENDA_FIXA: 1
 };
 
-const RF_TIPOS = [ "CDB", "RDB", "LC", "LCI", "LCA", "LCD", "CRI", "CRA", "Debênture", "Debênture incentivada", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem." ];
+const RF_TIPOS = [ "CDB", "RDB", "LC", "LCI", "LCA", "LCD", "CRI", "CRA", "Debênture", "Debênture incentivada", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem.", "ETF de Renda Fixa" ];
 
 const RF_ISENTOS = {
  LCI: 1,
@@ -1176,6 +1176,7 @@ const RF_COD_K = {
  "Tesouro Prefixado c/ Juros Sem.": "TDPREJ",
  "Tesouro IPCA+": "TDIPCA",
  "Tesouro IPCA+ c/ Juros Sem.": "TDIPCAJ",
+ "ETF de Renda Fixa": "ETFRF",
  Outro: "OUTRO"
 };
 
@@ -1220,13 +1221,13 @@ function rfCodsVig(bd, rd) {
  return o;
 }
 
-const RF_REND_TRIB = [ "CDB", "RDB", "LC", "Debênture", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem." ];
+const RF_REND_TRIB = [ "CDB", "RDB", "LC", "Debênture", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem.", "ETF de Renda Fixa" ];
 
 const COD_RF_SEED = [ {
  de: "2010-01-01",
  ...rfCodsVig({
   "Código 45": [ "CDB", "RDB", "LC", "LCI", "LCA", "CRI", "CRA", "Debênture", "Debênture incentivada", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem." ],
-  "N/A": [ "LCD" ],
+  "N/A": [ "LCD", "ETF de Renda Fixa" ],
   "Código 49": [ "Outro" ]
  }, {
   "Código 06": RF_REND_TRIB,
@@ -1240,6 +1241,7 @@ const COD_RF_SEED = [ {
   "Grupo 04 Código 02": [ "CDB", "RDB", "LC", "Debênture", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem." ],
   "Grupo 04 Código 03": [ "LCI", "LCA", "CRI", "CRA", "Debênture incentivada" ],
   "N/A": [ "LCD" ],
+  "Grupo 07 Código 08": [ "ETF de Renda Fixa" ],
   "Grupo 04 Código 99": [ "Outro" ]
  }, {
   "Código 06": RF_REND_TRIB,
@@ -1252,6 +1254,7 @@ const COD_RF_SEED = [ {
  ...rfCodsVig({
   "Grupo 04 Código 02": [ "CDB", "RDB", "LC", "Debênture", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem." ],
   "Grupo 04 Código 03": [ "LCI", "LCA", "LCD", "CRI", "CRA", "Debênture incentivada" ],
+  "Grupo 07 Código 08": [ "ETF de Renda Fixa" ],
   "Grupo 04 Código 99": [ "Outro" ]
  }, {
   "Código 06": RF_REND_TRIB,
@@ -2150,6 +2153,10 @@ const SGS_PISO = {
 const RF_BASES = [ "CDI", "SELIC", "IPCA" ];
 
 function rfRotulo(a) {
+ if (ehEtfRF(a)) {
+  const v = etfRfAliqEm(a, hojeISO());
+  return "ETF · IR " + (v ? fAliq(v) : "?");
+ }
  const info = RF_IND[a && a.rfInd] || RF_IND.CDI;
  const p = +(a || {}).rfPct || 100, t = +(a || {}).rfTaxa || 0;
  const ft = n => n.toLocaleString("pt-BR", {
@@ -2670,7 +2677,292 @@ function rfUsaTaxaLote(asset) {
  return !!(asset && ehTesouro(asset.rfTipo) && info && info.taxa);
 }
 
+const TIPO_ETF_RF = "ETF de Renda Fixa";
+
+const ehEtfRF = x => String((x && typeof x === "object" ? x.rfTipo : x) || "").trim() === TIPO_ETF_RF;
+
+const ETF_RF_ALIQS = [ [ .15, "15% · PMR acima de 720 dias" ], [ .2, "20% · PMR de 181 a 720 dias" ], [ .25, "25% · PMR até 180 dias" ] ];
+
+const ETF_RF_CNPJ = {
+ B5P211: "38.354.864/0001-84",
+ IMAB11: "31.024.153/0001-00"
+};
+
+const etfRfAliqs = a => (a && a.rfAliq || []).filter(x => x && +x.aliq > 0).slice().sort((x, y) => String(x.de || "").localeCompare(String(y.de || "")));
+
+function etfRfAliqEm(a, dataISO) {
+ const l = etfRfAliqs(a);
+ let v = l.length ? +l[0].aliq : 0;
+ l.slice(1).forEach(x => {
+  if (String(x.de) <= dataISO) v = +x.aliq;
+ });
+ return v;
+}
+
+const etfRfOrdena = evs => (evs || []).filter(e => e && (e.tipo === "A" || e.tipo === "R")).slice().sort((a, b) => String(a.data || "").localeCompare(String(b.data || "")) || a.tipo.localeCompare(b.tipo) || String(a.id || "").localeCompare(String(b.id || "")));
+
+function etfRfVendaDescoberta(evs) {
+ let q = 0;
+ for (const e of etfRfOrdena(evs)) {
+  const n = +e.qty || 0;
+  if (e.tipo === "A") q += n; else {
+   if (n > q + 1e-9) return {
+    data: e.data,
+    qty: n,
+    tem: Math.max(0, q)
+   };
+   q -= n;
+  }
+ }
+ return null;
+}
+
+function etfRfImposto(partes) {
+ const tot = partes.reduce((t, x) => t + x.g, 0);
+ if (!(tot > .004)) return 0;
+ const pos = partes.filter(x => x.g > 0), sp = pos.reduce((t, x) => t + x.g, 0);
+ return r2Excel(pos.reduce((t, x) => t + x.g * (tot / sp) * x.aliq, 0));
+}
+
+function calcPosicaoEtfRF(asset, events, hojeArg, pxSerie) {
+ const hoje = hojeArg || hojeISO(), evs = etfRfOrdena(events), vig = etfRfAliqs(asset), muda = vig.slice(1);
+ let aliq = vig.length ? +vig[0].aliq : 0, iM = 0;
+ let q = 0, custo = 0, base = 0, fech = [], semPxMuda = false;
+ const aplicaMudancas = ate => {
+  while (iM < muda.length && String(muda[iM].de) <= ate) {
+   const m = muda[iM++];
+   if (q > 1e-9) {
+    if (+m.px > 0) {
+     fech.push({
+      aliq: aliq,
+      g: q * +m.px - base
+     });
+     base = q * +m.px;
+    } else semPxMuda = true;
+   }
+   aliq = +m.aliq;
+  }
+ };
+ const partesDe = (f, valor) => {
+  const p = fech.map(x => ({
+   aliq: x.aliq,
+   g: x.g * f
+  }));
+  p.push({
+   aliq: aliq,
+   g: valor - base * f
+  });
+  return p;
+ };
+ const baixas = [], hist = [], lotes = [], negs = [];
+ let aplicado = 0, brutoResg = 0, irResg = 0, custoResg = 0, qtdResg = 0, qtdTotal = 0;
+ evs.forEach(e => {
+  aplicaMudancas(String(e.data || ""));
+  const n = +e.qty || 0, pu = +e.pu || 0, cst = +e.custos || 0;
+  if (!(n > 0)) return;
+  if (pu > 0) negs.push({
+   ym: String(e.data || "").slice(0, 7),
+   pu: pu
+  });
+  if (e.tipo === "A") {
+   const v = r2Excel(n * pu + cst);
+   q += n;
+   custo += v;
+   base += v;
+   aplicado += v;
+   qtdTotal += n;
+   lotes.push({
+    id: e.id,
+    data: e.data,
+    valor: v,
+    qty: n,
+    pu: pu,
+    custos: cst,
+    falta: 0,
+    meses: [],
+    pmDepois: custo / q,
+    qtdDepois: q
+   });
+  } else {
+   const qs = Math.min(n, q);
+   if (!(qs > 1e-9)) return;
+   const f = qs / q, bruto = r2Excel(qs * pu - cst), c = custo * f, partes = partesDe(f, bruto);
+   const irCalc = etfRfImposto(partes);
+   const temNota = e.irNota !== "" && e.irNota !== undefined && e.irNota !== null;
+   const ir = temNota ? r2Excel(+e.irNota || 0) : irCalc, rend = r2Excel(bruto - c);
+   fech = fech.map(x => ({
+    aliq: x.aliq,
+    g: x.g * (1 - f)
+   }));
+   q -= qs;
+   custo -= c;
+   base -= base * f;
+   if (q < 1e-9) {
+    q = 0;
+    custo = 0;
+    base = 0;
+    fech = [];
+   }
+   brutoResg += bruto;
+   irResg += ir;
+   custoResg += c;
+   qtdResg += qs;
+   baixas.push({
+    id: e.id,
+    data: e.data,
+    parcial: q > 0,
+    qtd: qs,
+    pu: pu,
+    custos: cst,
+    bruto: bruto,
+    custo: r2Excel(c),
+    rend: rend,
+    iof: 0,
+    ir: ir,
+    irCalc: irCalc,
+    temNota: temNota,
+    partes: partes.filter(x => Math.abs(x.g) > .004),
+    aliq: aliq,
+    custodia: 0,
+    liquidoCx: r2Excel(bruto - ir),
+    liquido: r2Excel(bruto - ir),
+    fracCurva: 1,
+    fatias: [],
+    qtdDepois: q
+   });
+  }
+  hist.push({
+   ym: String(e.data || "").slice(0, 7),
+   q: q,
+   custo: custo,
+   resg: brutoResg,
+   aplic: aplicado
+  });
+ });
+ aplicaMudancas(hoje);
+ const encerrado = baixas.length > 0 && q <= 1e-9, parcial = baixas.length > 0 && !encerrado;
+ const fim = encerrado ? baixas[baixas.length - 1].data : hoje;
+ const ixPx = ym => (+ym.slice(0, 4) - 2019) * 12 + (+ym.slice(5, 7) - 1);
+ const pxMes = ym => {
+  const v = pxSerie ? +pxSerie[ixPx(ym)] : 0;
+  return v > 0 ? v : 0;
+ };
+ const ymIni = hist.length ? hist[0].ym : "", ymFim = String(fim || "").slice(0, 7);
+ const pxEm = ym => {
+  const [y, m] = ymIni.split("-").map(Number);
+  let a = +ym.slice(0, 4), b = +ym.slice(5, 7);
+  while (a * 12 + b >= y * 12 + m) {
+   const k = a + "-" + String(b).padStart(2, "0"), v = pxMes(k);
+   if (v) return v;
+   const ng = negs.filter(x => x.ym === k);
+   if (ng.length) return ng[ng.length - 1].pu;
+   if (--b < 1) {
+    b = 12;
+    a--;
+   }
+  }
+  return 0;
+ };
+ const pu = hist.length ? pxEm(ymFim) : 0, temMaM = !encerrado && q > 0 && pxMes(ymFim) > 0;
+ const brutoAberto = r2Excel(q * pu), partesAb = q > 0 ? partesDe(1, brutoAberto) : [], irAberto = etfRfImposto(partesAb);
+ const posAplic = r2Excel(custo), posLiq = r2Excel(brutoAberto - irAberto);
+ const serie = [];
+ if (hist.length) {
+  let ym = ymIni, i = 0, h = hist[0], ant = 0, guarda = 0;
+  while (ym <= ymFim && guarda++ < 1200) {
+   while (i < hist.length && hist[i].ym <= ym) h = hist[i++];
+   const px = h.q > 0 ? pxEm(ym) : 0, saldo = r2Excel(h.q * px), acum = saldo + h.resg - h.aplic;
+   serie.push({
+    ym: ym,
+    rend: acum - ant,
+    acum: acum,
+    saldo: saldo,
+    falta: false,
+    aplic: h.custo,
+    resg: h.resg,
+    pu: px,
+    marcado: h.q > 0 && pxMes(ym) > 0
+   });
+   ant = acum;
+   ym = rfProxYm(ym);
+  }
+ }
+ const bruto = brutoResg + brutoAberto, ir = irResg + irAberto, liq = r2Excel(bruto - ir);
+ return {
+  etf: true,
+  semPxMuda: semPxMuda,
+  semAliq: !vig.length,
+  aliqAtual: aliq,
+  partesAb: partesAb.filter(x => Math.abs(x.g) > .004),
+  aplicado: aplicado,
+  bruto: bruto,
+  rendimento: bruto - aplicado,
+  iof: 0,
+  ir: ir,
+  liquido: liq,
+  liquidoCx: liq,
+  fim: fim,
+  venc: "",
+  vencido: false,
+  encerrado: encerrado,
+  parcial: parcial,
+  faltaIdx: 0,
+  ipcaEst: [],
+  lotes: lotes,
+  serie: serie,
+  rotulo: rfRotulo(asset),
+  isento: false,
+  qtdTotal: qtdTotal,
+  puMedio: q > 0 ? custo / q : qtdTotal ? aplicado / qtdTotal : 0,
+  temTaxaLote: false,
+  taxaMin: null,
+  taxaMax: null,
+  pu: pu,
+  mercado: brutoAberto,
+  temMaM: temMaM,
+  temCupom: false,
+  famTD: "",
+  curva: bruto,
+  rendJuros: 0,
+  rendMarc: 0,
+  cupons: [],
+  cupomBruto: 0,
+  cupomIr: 0,
+  cupomLiq: 0,
+  cupomFalta: 0,
+  cupomProx: "",
+  datasCup: [],
+  cupomEsperado: 0,
+  cupomPctIpca: 0,
+  custodia: 0,
+  custDet: [],
+  ehSelic: false,
+  compartIsen: false,
+  custTaxa: 0,
+  custIsencao: 0,
+  custIsenCota: 0,
+  baixas: baixas,
+  qtdRest: q,
+  aplicRest: custo,
+  posBruto: brutoAberto,
+  posAplic: posAplic,
+  posLiquido: posLiq,
+  posLiquidoCx: posLiq,
+  brutoResg: r2Excel(brutoResg),
+  irResg: r2Excel(irResg),
+  iofResg: 0,
+  custoResg: r2Excel(custoResg),
+  qtdResg: qtdResg,
+  rendResg: r2Excel(brutoResg - custoResg),
+  custAberta: 0,
+  brutoAberto: brutoAberto,
+  irAberto: irAberto,
+  iofAberto: 0
+ };
+}
+
 function calcPosicaoRF(asset, events, idx, rfIrCfg, hojeISO, pxSerie, custCfg, isenSelic) {
+ if (ehEtfRF(asset)) return calcPosicaoEtfRF(asset, events, hojeISO, pxSerie);
  const cfg = {
   ind: asset && asset.rfInd || "CDI",
   pct: asset && asset.rfPct,
@@ -5154,6 +5446,29 @@ function reducer(s, a) {
    return out;
   }
 
+ case "ETF_ALIQ":
+  {
+   const at = (s.assets || []).find(x => x.id === a.id);
+   const l = etfRfAliqs({
+    rfAliq: a.lista
+   }).map((x, i) => i ? {
+    de: String(x.de),
+    aliq: +x.aliq,
+    px: +x.px || 0
+   } : {
+    de: "",
+    aliq: +x.aliq
+   });
+   if (!at || !ehEtfRF(at) || !l.length) return s;
+   return {
+    ...s,
+    assets: s.assets.map(x => x.id === a.id ? {
+     ...x,
+     rfAliq: l
+    } : x)
+   };
+  }
+
  case "DECL_JUNTO":
   return ligaDecl(s, a.id, a.com || "");
 
@@ -5184,6 +5499,7 @@ function reducer(s, a) {
      opRf.qty = +_firstOp.qty;
      opRf.pu = +_firstOp.pu || 0;
     }
+    if (+_firstOp.custos > 0) opRf.custos = +_firstOp.custos;
     const sN = {
      ...s,
      irpf: irpfN,
@@ -6270,7 +6586,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.15.3";
+const APP_VER = "v2.16.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -8133,6 +8449,7 @@ const rfChaveDecl = (a, i, state) => [ a.rfDecl ? "g:" + a.rfDecl : "t:" + (a.id
 function rfEmissor(a, state) {
  if (!a || ehTesouro(a.rfTipo)) return "";
  const de = x => String((((state || {}).irpf || {})[x.ticker] || {}).cnpj || "").trim();
+ if (ehEtfRF(a)) return de(a) || ETF_RF_CNPJ[tkNorm(a.ticker)] || "";
  return de(a) || declPares(a, (state || {}).assets).map(de).find(Boolean) || "";
 }
 
@@ -8175,9 +8492,9 @@ function rfDiscrim(g, state, fim) {
   } else if (junto) {
    const t = x => rfTxtAportes(x.ativo, state, x, fim);
    d.push(um ? bases[0] + ": " + vivos.map(t).join("; ") : vivos.map(x => txtRFB(x.nome) + ": " + t(x)).join("; "));
-  } else if (vivos.length) d.push(vivos.map(x => nome(txtRFB(x.nome)) + (x.qtdAno > 0 ? " (" + fNumC(x.qtdAno, 2) + " UN)" : "")).join("; "));
+  } else if (vivos.length) d.push(vivos.map(x => nome(txtRFB(x.nome)) + (ehEtfRF(x.tipo) ? " (" + tkNorm(x.ticker) + "), " + fQtyVar(x.qtdAno) + " COTAS" : x.qtdAno > 0 ? " (" + fNumC(x.qtdAno, 2) + " UN)" : "")).join("; "));
   if (zerados.length) d.push("RESGATADO NO ANO: " + (nivel === 2 && zerados.length > 1 ? zerados.length + " TITULOS" : zerados.map(x => vivos.length ? txtRFB(x.nome) : nome(txtRFB(x.nome))).join("; ")));
-  if (g.emissor) d.push("EMISSOR CNPJ " + g.emissor);
+  if (g.emissor) d.push((g.itens.every(x => ehEtfRF(x.tipo)) ? "CNPJ DO FUNDO " : "EMISSOR CNPJ ") + g.emissor);
   if (g.corretora) d.push((nivel ? "CORRETORA: " : "CUSTODIADO NA CORRETORA: ") + txtRFB(g.corretora) + _sufCNPJ(g.cnpjCorr));
   d.push(nivel ? "VALOR DE CUSTO" : "VALOR DECLARADO PELO CUSTO DE AQUISICAO, SEM ATUALIZACAO PATRIMONIAL");
   return txtRFB(d.join(". ") + ".");
@@ -8243,7 +8560,7 @@ function fichasBdRF(state, ano) {
    classeLbl: (AT.RENDA_FIXA || {}).label || "Renda Fixa",
    nome: g.corretora || "",
    paisTxt: paisRotulo(g.pais, lista),
-   extraLbl: g.emissor ? "CNPJ Emissor" : "CNPJ Corretora",
+   extraLbl: g.emissor ? g.itens.every(x => ehEtfRF(x.tipo)) ? "CNPJ do Fundo" : "CNPJ Emissor" : "CNPJ Corretora",
    extraVal: g.emissor || g.cnpjCorr,
    discrim: rfDiscrim(g, state, fim),
    ano: ano,
@@ -8261,6 +8578,7 @@ function fichasRendRF(state, ano) {
  const vig = codRfEm(state.rfCodCfg, ano + "-12-31");
  const gr = new Map;
  rs.forEach(r => {
+  if (r.prejEtf) return;
   const a = (state.assets || []).filter(x => x.ticker === r.tk)[0] || {};
   const i = (state.irpf || {})[r.tk] || {};
   const kk = RF_COD_K[String(a.rfTipo || "").trim()];
@@ -9178,7 +9496,7 @@ const MAM_COND = [ [ "Sem resgate com valor informado", "O valor que você receb
 
 function MamPainelClasse({list: list}) {
  const [aberto, setAberto] = useState(false);
- const itens = (list || []).filter(a => a._rf).map(a => ({
+ const itens = (list || []).filter(a => a._rf && !a._rf.etf).map(a => ({
   a: a,
   st: mamStatus(a._rf),
   rf: a._rf
@@ -9268,6 +9586,104 @@ function rfDataErro(dt, rotulo, primAporte, hoje) {
  if (dt > hoje) return "A data do " + rotulo + " é futura (" + fDate(dt) + ").\n\n" + "O app calcula sobre fatos que já aconteceram — lançamento no futuro produz número sem sentido.";
  if (primAporte && dt < primAporte) return "O " + rotulo + " está datado de " + fDate(dt) + ", ANTES da primeira aplicação (" + fDate(primAporte) + ").\n\n" + "Nada pode ser resgatado antes de existir. Corrija a data.";
  return null;
+}
+
+const AJUDA_PMR = "A alíquota é do fundo e sai na lâmina dele: depende do prazo médio de repactuação da carteira (PMR), não do seu tempo com a cota. O B5P211 e o IRFM11 seguem índices P2 da ANBIMA, ajustados a cada mês para o PMR não cair abaixo de 720 dias (15%). ETF só de Tesouro Selic paga 25%, e a Receita diz o mesmo do 100% CDI.";
+
+function EtfAliqCard({at: at, dispatch: dispatch, travado: travado, primeira: primeira}) {
+ const [ab, setAb] = useState(false);
+ const [f, setF] = useState({
+  de: "",
+  aliq: "",
+  px: ""
+ });
+ const l = etfRfAliqs(at), hj = hojeISO(), atual = etfRfAliqEm(at, hj);
+ const I = "w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white";
+ const L = "block text-[10px] font-bold text-slate-400 uppercase mb-0.5";
+ const grava = lista => dispatch({
+  type: "ETF_ALIQ",
+  id: at.id,
+  lista: lista
+ });
+ const inclui = () => {
+  if (!f.de || f.de > hj) {
+   alert("Informe a data em que a alíquota mudou (hoje ou antes).");
+   return;
+  }
+  if (primeira && f.de <= primeira) {
+   alert("Antes da primeira compra não há o que dividir: corrija a alíquota do início.");
+   return;
+  }
+  if (!(+f.aliq > 0)) {
+   alert("Escolha a alíquota nova.");
+   return;
+  }
+  if (l.slice(1).some(x => x.de === f.de)) {
+   alert("Já existe uma mudança nesta data. Exclua a anterior primeiro.");
+   return;
+  }
+  if (!(+f.px > 0)) {
+   alert("Informe a cotação de fechamento da véspera: é ela que divide o ganho entre a alíquota antiga e a nova.");
+   return;
+  }
+  grava(l.concat([ {
+   de: f.de,
+   aliq: +f.aliq,
+   px: +f.px
+  } ]));
+  setF({
+   de: "",
+   aliq: "",
+   px: ""
+  });
+ };
+ const sel = (v, onC, vazio) => html`<select className=${I} value=${v} disabled=${travado} onChange=${onC}>
+      ${vazio ? html`<option value="">— escolha —</option>` : null}
+      ${ETF_RF_ALIQS.map(([a, t]) => html`<option key=${a} value=${a}>${t}</option>`)}</select>`;
+ return html`<div className="border border-slate-200 bg-slate-50/60 rounded-xl mb-3 overflow-hidden">
+    <div className="px-3 py-2 flex items-center gap-2 cursor-pointer select-none" onClick=${() => setAb(!ab)}>
+      <span className="text-[10px] text-slate-400">${ab ? "▼" : "▶"}</span>
+      <span className="text-[11px] font-bold text-slate-500">🏛️ Alíquota de IR do fundo: ${l.length ? fAliq(atual) : "não informada"}</span>
+      ${l.length > 1 ? html`<span className="text-[10px] text-slate-400 ml-auto">mudou em ${fDate(l[l.length - 1].de)}</span>` : null}
+    </div>
+    ${ab ? html`<div className="px-3 pb-3 space-y-2">
+      <p className="text-[10px] text-slate-500 leading-relaxed">${AJUDA_PMR}</p>
+      <div><label className=${L}>Desde o início</label>
+        ${sel(l.length ? +l[0].aliq : "", e => {
+  if (+e.target.value > 0) grava([ {
+   ...l[0] || {},
+   de: "",
+   aliq: +e.target.value
+  } ].concat(l.slice(1)));
+ }, !l.length)}</div>
+      ${l.slice(1).map(x => html`<div key=${x.de} className="flex items-center gap-2 text-[11px] text-slate-600">
+        <span>A partir de <b>${fDate(x.de)}</b>: <b>${fAliq(x.aliq)}</b> · cotação da véspera ${fBRL(x.px)}</span>
+        ${travado ? null : html`<button type="button" className="ml-auto text-red-300 hover:text-red-500"
+          onClick=${() => {
+  if (window.confirm("Excluir a mudança de " + fDate(x.de) + "?")) grava(l.filter(y => y !== x));
+ }}>✕</button>`}
+      </div>`)}
+      ${travado || !l.length ? null : html`<div className="border-t border-slate-200 pt-2">
+        <p className="text-[10px] font-bold text-slate-500 mb-1">A alíquota do fundo mudou?</p>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+          <div><label className=${L}>A partir de</label><input type="date" className=${I} value=${f.de} onInput=${e => setF({
+  ...f,
+  de: e.target.value
+ })}/></div>
+          <div><label className=${L}>Alíquota nova</label>${sel(f.aliq, e => setF({
+  ...f,
+  aliq: e.target.value
+ }), true)}</div>
+          <div><label className=${L}>Cotação da véspera</label><input type="number" step="any" min="0" className=${I} value=${f.px} onInput=${e => setF({
+  ...f,
+  px: e.target.value
+ })}/></div>
+          <button type="button" onClick=${inclui} className="bg-indigo-600 text-white rounded-lg py-2 text-xs font-bold hover:bg-indigo-700">Incluir</button>
+        </div>
+        <p className="text-[10px] text-slate-400 mt-1">O que rendeu até a véspera segue na alíquota antiga; o que render depois paga a nova (Lei 13.043/2014, art. 2º, § 2º).</p>
+      </div>`}
+    </div>` : null}
+  </div>`;
 }
 
 function MamGuia({rfPos: rfPos, asset: asset}) {
@@ -9602,7 +10018,8 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  const isCripto = asset.type === "CRIPTO" || isExt0 && org === "CRIPTO";
  const isAluguel = asset.type === "ALUGUEL";
  const isRF = asset.type === "RENDA_FIXA" || isExt0 && org === "RENDA_FIXA";
- const rfPos = isRF ? calcPosicaoRF(asset, events, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[asset.ticker], state.rfCustCfg, mapaSelicMes(state.assets, state)) : null;
+ const rfAtivo = isRF && ehEtfRF(asset) ? (state.assets || []).find(x => x.id === asset.id) || asset : asset;
+ const rfPos = isRF ? calcPosicaoRF(rfAtivo, events, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[asset.ticker], state.rfCustCfg, mapaSelicMes(state.assets, state)) : null;
  const isEtfUS = asset.type === "ETF_US" || isExt0 && org === "ETF_US";
  const isEtfIR = asset.type === "ETF_IR" || isExt0 && org === "ETF_IR";
  const isAcaoBR = asset.type === "ACAO" || isExt0 && org === "ACAO";
@@ -10795,7 +11212,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  };
  const barraLiquidar = isExtinto ? null : html`<div className=${"flex items-center gap-2 mb-3 px-3 py-2 rounded-xl border text-[11px] " + (podeLiquidar ? "bg-slate-50 border-slate-200 text-slate-500" : "bg-slate-50 border-slate-100 text-slate-300")}>
     <span className="font-bold whitespace-nowrap">${isAluguel ? "Sem posição" : podeLiquidar ? isRF ? "Resgate lançado" : "Posição zerada" : "Posição em aberto"}</span>
-    <span className="flex-1">${isAluguel ? "Aluguel de Ativos não se liquida: é onde se lançam os créditos de aluguel, e os papéis emprestados continuam declarados no ativo de origem." : podeLiquidar ? "O ativo pode ser movido para Liquidados. O histórico é preservado." : isRF ? "A liquidação só fica disponível depois de lançar o Resgate — é ele que encerra a posição e devolve o dinheiro." : "A liquidação só fica disponível depois que a quantidade chegar a zero."}</span>
+    <span className="flex-1">${isAluguel ? "Aluguel de Ativos não se liquida: é onde se lançam os créditos de aluguel, e os papéis emprestados continuam declarados no ativo de origem." : podeLiquidar ? "O ativo pode ser movido para Liquidados. O histórico é preservado." : rfPos && rfPos.etf ? "A liquidação só fica disponível depois de vender todas as cotas." : isRF ? "A liquidação só fica disponível depois de lançar o Resgate — é ele que encerra a posição e devolve o dinheiro." : "A liquidação só fica disponível depois que a quantidade chegar a zero."}</span>
     <button onClick=${liquidar} disabled=${!podeLiquidar}
       className=${"px-2 py-1 rounded-lg font-bold whitespace-nowrap " + (podeLiquidar ? "bg-slate-700 text-white hover:bg-slate-800" : "bg-slate-100 text-slate-300 cursor-not-allowed")}>
       Liquidar ativo</button>
@@ -11351,15 +11768,14 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  const rfV = rfVisao(rfPos);
  const rfTemBaixa = !!(rfV && rfV.temBaixa);
  const rfAberta = !!(rfV && rfV.aberta);
- const irpfLinhasRF = !rfPos ? [] : [ rfL("Valor aplicado", rfV.apl, "text-slate-700"), ...rfPos.temMaM && !rfTemBaixa ? [ rfL("Valor de mercado", rfV.bruto, "text-slate-700"), rfL("Juros (curva)", rfPos.rendJuros, "text-emerald-600"), rfL("Marcação", rfPos.rendMarc, rfPos.rendMarc < 0 ? "text-rose-500" : "text-emerald-600") ] : [ rfL(rfPos.temMaM ? "Valor de mercado" : "Valor bruto", rfV.bruto, "text-slate-700"), rfL("Rendimento", rfV.rend, "text-emerald-600") ], ...rfPos.temCupom ? [ rfL("Cupons recebidos", rfPos.cupomBruto, "text-emerald-600"), rfL("IR dos cupons", rfPos.cupomIr, "text-rose-500") ] : [], ...rfPos.iof > 0 ? [ rfL("IOF", rfPos.iof, "text-rose-500") ] : [], rfL(rfPos.isento ? "IR (título isento)" : "IR na fonte", rfV.ir, "text-rose-500"), ...rfV.cust > 0 ? [ rfL("Taxa de custódia B3", rfV.cust, "text-rose-500") ] : [], rfL("Líquido", rfV.liq, "text-teal-600", true) ];
+ const irpfLinhasRF = !rfPos ? [] : [ rfL("Valor aplicado", rfV.apl, "text-slate-700"), ...rfPos.temMaM && !rfTemBaixa && !rfPos.etf ? [ rfL("Valor de mercado", rfV.bruto, "text-slate-700"), rfL("Juros (curva)", rfPos.rendJuros, "text-emerald-600"), rfL("Marcação", rfPos.rendMarc, rfPos.rendMarc < 0 ? "text-rose-500" : "text-emerald-600") ] : [ rfL(rfPos.temMaM ? "Valor de mercado" : "Valor bruto", rfV.bruto, "text-slate-700"), rfL("Rendimento", rfV.rend, rfV.rend < 0 ? "text-rose-500" : "text-emerald-600") ], ...rfPos.temCupom ? [ rfL("Cupons recebidos", rfPos.cupomBruto, "text-emerald-600"), rfL("IR dos cupons", rfPos.cupomIr, "text-rose-500") ] : [], ...rfPos.iof > 0 ? [ rfL("IOF", rfPos.iof, "text-rose-500") ] : [], rfL(rfPos.isento ? "IR (título isento)" : "IR na fonte", rfV.ir, "text-rose-500"), ...rfV.cust > 0 ? [ rfL("Taxa de custódia B3", rfV.cust, "text-rose-500") ] : [], rfL("Líquido", rfV.liq, "text-teal-600", true) ];
  const irpfTabRF = !rfPos ? null : html`<div className="border border-slate-100 rounded-xl overflow-hidden">
     <div className="bg-slate-50 px-3 py-2 text-[11px] font-bold text-slate-500 uppercase tracking-wide">
       ${rfV.rot} — ${fDate(rfPos.fim)}</div>
     <table className="w-full text-xs"><tbody>${irpfLinhasRF}</tbody></table>
     ${rfTemBaixa && rfAberta ? html`<p className="px-3 py-2 text-[10px] text-amber-700 bg-amber-50/60 border-t border-amber-100">
-      Este título tem <b>${rfPos.baixas.length}</b> resgate(s) parcial(is) já baixado(s). O quadro acima
-      é o que <b>sobrou</b> em carteira — é este o valor de Bens e Direitos. O rendimento dos resgates
-      já saiu tributado na data de cada um e aparece em <b>Rendimentos</b>, no ano em que o dinheiro entrou.</p>` : null}
+      ${rfPos.etf ? "Este ETF" : "Este título"} tem <b>${rfPos.baixas.length}</b> ${rfPos.etf ? "venda(s) já baixada(s)" : "resgate(s) parcial(is) já baixado(s)"}. O quadro acima
+      é o que <b>sobrou</b> em carteira — é este o valor de Bens e Direitos. O rendimento ${rfPos.etf ? "das vendas com ganho" : "dos resgates"} já saiu tributado na data de cada um e aparece em <b>Rendimentos</b>, no ano em que o dinheiro entrou.</p>` : null}
     <p className="px-3 py-2 text-[10px] text-slate-400 border-t border-slate-50">
       Bens e Direitos usa o <b>saldo em 31/12</b>, pelo <b>valor investido</b>; a linha de rendimento usa o${" "}
       <b>ganho do ano</b>. Ajuste o período no cálculo do título se precisar de outra data de corte.</p>
@@ -11489,10 +11905,19 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     <p>• Fonte pagadora: ${b("B3 S.A. – BRASIL, BOLSA, BALCÃO")} (CNPJ 09.346.601/0001-25).</p>
     <p>• Valor: o ${b("líquido exato do informe da B3")} — não o consolidado acima, que serve para conferência.</p>
   <//>`;
- const irpfAviso = isAluguel ? avisoAlug : isRF ? avisoRF : isFII ? avisoFII : isCripto ? avisoCripto : isEtfUS ? avisoEtfUS : isETF ? avisoEtfIR : isExtinto && !org ? null : avisoAcao;
+ const etfRD = String(codRfEm(state.rfCodCfg, hojeISO()).RD_ETFRF || "").trim();
+ const avisoEtfRF = !(rfPos && rfPos.etf) ? null : html`<${CaixaAviso} titulo="📋 Como declarar — ETF de Renda Fixa">
+    <p>• ${b("Bens e Direitos:")} ${b(codBD || "—")}, com o ${b("CNPJ do fundo")}, pelo ${b("custo")} das cotas em 31/12, não pelo valor de mercado.</p>
+    <p>• ${b("Venda com ganho:")} ficha ${b("Rendimentos Sujeitos à Tributação Exclusiva/Definitiva")}, ${b(etfRD || "—")}, pelo ganho ${b("menos")} o IR retido. O imposto já foi pago na fonte: não há DARF.</p>
+    <p>• ${b("Venda com prejuízo:")} não compensa com outros ativos e não vai para Rendimentos. Em Bens e Direitos, o saldo cai pelo custo das cotas vendidas.</p>
+    <p>• ${b("Sem venda no ano:")} só a ficha de Bens e Direitos.</p>
+    <p className="text-slate-400">Códigos lidos de ${CAMINHO_COD_IRPF_RF}. O ${b("informe da corretora")} é sempre o valor oficial.</p>
+  <//>`;
+ const irpfAviso = isAluguel ? avisoAlug : isRF ? avisoEtfRF || avisoRF : isFII ? avisoFII : isCripto ? avisoCripto : isEtfUS ? avisoEtfUS : isETF ? avisoEtfIR : isExtinto && !org ? null : avisoAcao;
  const rfEhParc = rfForm.tipo === "RP";
  const rfEhResg = rfForm.tipo === "R" || rfEhParc;
  const rfEhCupom = rfForm.tipo === "C";
+ const rfEtf = !!(rfPos && rfPos.etf);
  const rfTipoEv = rfEhParc ? "R" : rfForm.tipo;
  const rfTD = ehTesouro(asset.rfTipo);
  const rfTxLote = rfUsaTaxaLote(asset);
@@ -11878,6 +12303,204 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
       na coluna ao lado porque é <b>tarifa em conta</b>, não desconto do resgate.
     </p>
   </div>` : null;
+ const etfVende = rfForm.tipo === "R";
+ const etfNovo = () => {
+  const q = +rfForm.qty || 0, pu = +rfForm.pu || 0, cst = +rfForm.custos || 0;
+  const p = {
+   tipo: etfVende ? "R" : "A",
+   data: rfForm.data,
+   qty: q,
+   pu: pu,
+   valor: r2Excel(q * pu + (etfVende ? -cst : cst))
+  };
+  if (cst > 0) p.custos = cst;
+  if (etfVende && String(rfForm.irNota === undefined ? "" : rfForm.irNota).trim() !== "") p.irNota = +rfForm.irNota || 0;
+  return p;
+ };
+ const etfOutros = events.filter(e => e.id !== editRf);
+ const etfPrev = rfEtf && etfVende && rfForm.data && +rfForm.qty > 0 && +rfForm.pu > 0 ? calcPosicaoEtfRF(rfAtivo, etfOutros.concat([ {
+  ...etfNovo(),
+  irNota: "",
+  id: "~previa"
+ } ]), hojeISO(), null).baixas.find(b => b.id === "~previa") || null : null;
+ const etfLimpa = () => {
+  setRfForm({
+   tipo: "A",
+   data: "",
+   valor: "",
+   qty: "",
+   pu: "",
+   ir: "",
+   taxa: ""
+  });
+  setEditRf(null);
+ };
+ const etfTxtDesc = d => "Na data " + fDate(d.data) + " a venda é de " + fQtyVar(d.qty) + " cota(s), mas só havia " + fQtyVar(d.tem) + ".";
+ const etfSalva = () => {
+  if (travado) return;
+  const pri = etfRfOrdena(etfOutros).filter(e => e.tipo === "A").map(e => e.data)[0] || null;
+  const err = rfDataErro(rfForm.data, etfVende ? "venda" : "compra", etfVende ? pri : null, hojeISO());
+  if (err) {
+   window.alert(err);
+   return;
+  }
+  if (!(+rfForm.qty > 0)) {
+   window.alert("Informe a quantidade de cotas.");
+   return;
+  }
+  if (!(+rfForm.pu > 0)) {
+   window.alert("Informe o preço por cota.");
+   return;
+  }
+  if (+rfForm.custos < 0 || +rfForm.irNota < 0) {
+   window.alert("Custos e IR não podem ser negativos.");
+   return;
+  }
+  const p = etfNovo(), d = etfRfVendaDescoberta(etfOutros.concat([ {
+   ...p,
+   id: editRf || "~"
+  } ]));
+  if (d) {
+   window.alert(etfTxtDesc(d) + "\n\nConfira a data e a quantidade.");
+   return;
+  }
+  if (!confirmaCompraQuar(!editRf && !etfVende)) return;
+  dispatch({
+   type: editRf ? "UPD_EV" : "ADD_EV",
+   ticker: tk,
+   p: editRf ? {
+    ...p,
+    id: editRf
+   } : p
+  });
+  etfLimpa();
+ };
+ const etfEdita = e => {
+  if (travado) return;
+  setEditRf(e.id);
+  setRfForm({
+   tipo: e.tipo,
+   data: e.data || "",
+   valor: "",
+   qty: e.qty || "",
+   pu: e.pu || "",
+   ir: "",
+   taxa: "",
+   custos: e.custos || "",
+   irNota: e.irNota === undefined || e.irNota === null ? "" : e.irNota
+  });
+ };
+ const etfExclui = e => {
+  const d = etfRfVendaDescoberta(events.filter(x => x.id !== e.id));
+  if (d) {
+   window.alert(etfTxtDesc(d) + "\n\nExclua ou corrija essa venda antes.");
+   return;
+  }
+  if (editRf === e.id) etfLimpa();
+  if (window.confirm("Excluir este lançamento?")) dispatch({
+   type: "DEL_EV",
+   ticker: tk,
+   id: e.id
+  });
+ };
+ const etfCampo = (lbl, k, dica) => html`<div><label className=${LBL}>${lbl}</label>
+      <input type="number" step="any" min="0" className=${INP} value=${rfForm[k] === undefined ? "" : rfForm[k]} placeholder=${dica || ""}
+        onInput=${e => setRfForm({
+  ...rfForm,
+  [k]: e.target.value
+ })}/></div>`;
+ const etfForm = !rfEtf ? null : html`<div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2 p-3 bg-slate-50 rounded-xl items-end">
+    <div><label className=${LBL}>Tipo</label>
+      <select className=${INP} value=${etfVende ? "R" : "A"} onChange=${e => setRfForm({
+  ...rfForm,
+  tipo: e.target.value
+ })}>
+        <option value="A">Compra</option><option value="R">Venda</option></select></div>
+    <div><label className=${LBL}>Data *</label>
+      <input type="date" className=${INP} value=${rfForm.data} onInput=${e => setRfForm({
+  ...rfForm,
+  data: e.target.value
+ })}/></div>
+    ${etfCampo("Cotas *", "qty")}
+    ${etfCampo("Preço por cota R$ *", "pu")}
+    ${etfCampo("Custos R$", "custos", "corretagem e taxas")}
+    ${etfVende ? etfCampo("IR retido (nota) R$", "irNota", etfPrev ? "calculado: " + fNum2(etfPrev.irCalc) : "em branco: calcula") : null}
+    <div><label className=${LBL}>${etfVende ? "Valor da venda" : "Custo total"}</label>
+      <input className=${INPRO} value=${fNum2(etfNovo().valor)} disabled/></div>
+    <div className="flex gap-2">
+      <button onClick=${etfSalva} className="flex-1 bg-indigo-600 text-white rounded-lg py-2 text-xs font-bold hover:bg-indigo-700">${editRf ? "Salvar" : "+ Lançar"}</button>
+      ${editRf ? html`<button onClick=${etfLimpa} className="px-3 bg-slate-200 text-slate-600 rounded-lg text-xs font-bold">✕</button>` : null}
+    </div>
+  </div>`;
+ const etfPartes = ps => (ps || []).map(x => fBRL(x.g) + " a " + fAliq(x.aliq)).join(" + ");
+ const etfPrevTxt = etfPrev ? html`<p className="text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2 mb-2 leading-relaxed">
+      ${etfPrev.rend < 0 ? html`<${Fragment}>Prejuízo de <b>${fBRL(-etfPrev.rend)}</b>: sem IR.<//>` : html`<${Fragment}>Ganho de <b>${fBRL(etfPrev.rend)}</b> sobre o custo médio · IR calculado <b>${fBRL(etfPrev.irCalc)}</b>${etfPrev.partes.length > 1 ? " (" + etfPartes(etfPrev.partes) + ")" : " (" + fAliq(etfPrev.aliq) + ")"} · cai na conta <b>${fBRL(etfPrev.liquidoCx)}</b>.<//>`}</p>` : null;
+ const TE = "px-2 py-2 text-[10px] font-bold text-slate-400 uppercase ";
+ const etfLotId = {};
+ (rfEtf && rfPos.lotes || []).forEach(l => {
+  etfLotId[l.id] = l;
+ });
+ const etfTab = !rfEtf ? null : html`<div className="overflow-x-auto border border-slate-100 rounded-xl"><table className="w-full text-xs">
+    <thead className="bg-slate-50"><tr>
+      <th className=${TE + "text-left"}>Data</th><th className=${TE + "text-left"}>Tipo</th><th className=${TE + "text-right"}>Cotas</th>
+      <th className=${TE + "text-right"}>Preço</th><th className=${TE + "text-right"}>Custos</th><th className=${TE + "text-right"}>Valor</th>
+      <th className=${TE + "text-right"}>Saldo</th><th className=${TE + "text-right"}>P. médio</th><th className="px-2 py-2"></th></tr></thead>
+    <tbody>${!events.length ? html`<tr><td colSpan=${9} className="text-center py-8 text-slate-300">Nenhum lançamento</td></tr>` : etfRfOrdena(events).reverse().map(e => {
+  const l = etfLotId[e.id], bx = rfBxId[e.id];
+  return html`<tr key=${e.id} className="border-t border-slate-50 hover:bg-indigo-50/30">
+          <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">${fDate(e.data)}</td>
+          <td className="px-2 py-1.5"><span className=${"text-[10px] font-bold px-1.5 py-0.5 rounded-full " + (e.tipo === "A" ? "bg-emerald-50 text-emerald-600" : "bg-rose-50 text-rose-500")}>${e.tipo === "A" ? "Compra" : "Venda"}</span></td>
+          <td className="px-2 py-1.5 text-right text-slate-600 tabular-nums">${fQtyVar(+e.qty || 0)}</td>
+          <td className="px-2 py-1.5 text-right text-slate-500 tabular-nums">${fBRL(+e.pu || 0)}</td>
+          <td className="px-2 py-1.5 text-right text-slate-400 tabular-nums">${+e.custos > 0 ? fBRL(+e.custos) : "—"}</td>
+          <td className="px-2 py-1.5 text-right font-bold text-slate-700 tabular-nums">${l ? fBRL(l.valor) : bx ? fBRL(bx.bruto) : "—"}</td>
+          <td className="px-2 py-1.5 text-right text-slate-500 tabular-nums">${l ? fQtyVar(l.qtdDepois) : bx ? fQtyVar(bx.qtdDepois) : "—"}</td>
+          <td className="px-2 py-1.5 text-right text-slate-500 tabular-nums">${l ? fBRL(l.pmDepois) : "—"}</td>
+          <td className="px-2 py-1.5 text-right whitespace-nowrap">${travado ? null : html`<${Fragment}>
+            <button onClick=${() => etfEdita(e)} className="text-slate-300 hover:text-blue-500 mr-5">✏️</button>
+            <button onClick=${() => etfExclui(e)} className="text-red-300 hover:text-red-500">✕</button><//>`}</td>
+        </tr>`;
+ })}</tbody></table></div>`;
+ const etfVendas = rfEtf && rfPos.baixas.length ? html`<div className="mt-3">
+    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mb-1">Vendas · ganho sobre o custo médio</p>
+    <div className="overflow-x-auto border border-slate-100 rounded-xl"><table className="w-full text-xs">
+      <thead className="bg-slate-50"><tr><th className=${TE + "text-left"}>Data</th><th className=${TE + "text-right"}>Cotas</th>
+        <th className=${TE + "text-right"}>Custo médio</th><th className=${TE + "text-right"}>Venda</th><th className=${TE + "text-right"}>Resultado</th>
+        <th className=${TE + "text-right"}>IR</th><th className=${TE + "text-right"}>Creditado</th></tr></thead>
+      <tbody>${rfPos.baixas.map((b, i) => {
+  const dif = b.temNota && Math.abs(b.ir - b.irCalc) > .05;
+  const nota = [ b.rend < 0 ? "Prejuízo: não compensa com outros ativos e não vai para o IRPF." : "", b.rend >= 0 && b.partes.length > 1 ? "Ganho dividido: " + etfPartes(b.partes) + "." : "", dif ? "⚠️ A nota traz " + fBRL(b.ir) + " e o cálculo daria " + fBRL(b.irCalc) + ". Vale o da nota." : "" ].filter(Boolean).join(" ");
+  return html`<${Fragment} key=${b.id || i}><tr className="border-t border-slate-100">
+          <td className="px-2 py-1.5 text-slate-600 whitespace-nowrap">${fDate(b.data)}</td>
+          <td className="px-2 py-1.5 text-right text-slate-500 tabular-nums">${fQtyVar(b.qtd)}</td>
+          <td className="px-2 py-1.5 text-right text-slate-500 tabular-nums">${fBRL(b.custo)}</td>
+          <td className="px-2 py-1.5 text-right text-slate-700 tabular-nums">${fBRL(b.bruto)}</td>
+          <td className=${"px-2 py-1.5 text-right font-bold tabular-nums " + rfCorSinal(b.rend)}>${fBRL(b.rend)}</td>
+          <td className="px-2 py-1.5 text-right text-rose-500 tabular-nums whitespace-nowrap">${fBRL(b.ir)}<span className="block text-[9px] text-slate-400">${b.temNota ? "da nota" : "calculado"}</span></td>
+          <td className="px-2 py-1.5 text-right font-bold text-indigo-600 tabular-nums">${fBRL(b.liquidoCx)}</td></tr>
+          ${nota ? html`<tr><td colSpan=${7} className=${"px-2 pb-1.5 text-[10px] " + (dif ? "text-amber-700" : "text-slate-500")}>${nota}</td></tr>` : null}<//>`;
+ })}</tbody>
+    </table></div></div>` : null;
+ const etfCards = !rfEtf ? [] : rfPos.encerrado ? [ [ "Comprado", fBRL(rfPos.aplicado), "text-slate-700" ], [ "Vendido", fBRL(rfPos.bruto), "text-slate-800" ], [ "Resultado", fBRL(rfPos.rendimento), rfCorSinal(rfPos.rendimento) ], [ "IR retido", fBRL(rfPos.ir), "text-rose-500" ], [ "Creditado", fBRL(rfPos.liquidoCx), "text-indigo-600" ] ] : [ [ "Cotas", fQtyVar(rfPos.qtdRest), "text-slate-700" ], [ "Preço médio", fBRL(rfPos.puMedio), "text-slate-700" ], [ "Aplicado", fBRL(rfPos.posAplic), "text-slate-700" ], [ "Valor atual", fBRL(rfPos.posBruto), "text-slate-800" ], [ "Resultado", fBRL(rfPos.posBruto - rfPos.posAplic), rfCorSinal(rfPos.posBruto - rfPos.posAplic) ], [ "Líquido se vender", fBRL(rfPos.posLiquido), "text-indigo-600" ] ];
+ const etfAmbar = t => html`<p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3 leading-relaxed">⚠️ ${t}</p>`;
+ const etfBloco = !rfEtf ? null : html`<div>
+    ${rfPos.semAliq ? etfAmbar("Falta a alíquota de IR do fundo: sem ela o IR sai zero. Informe no quadro abaixo.") : null}
+    ${rfPos.semPxMuda ? etfAmbar("Há mudança de alíquota sem a cotação da véspera: o ganho não foi dividido. Exclua e lance de novo.") : null}
+    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-3 p-3 bg-indigo-50/50 rounded-xl text-xs">
+      ${etfCards.map(([l, v, c]) => html`<div key=${l}><span className="block text-[10px] text-slate-400 uppercase tracking-wide font-semibold">${l}</span>
+        <span className=${"block font-black " + c}>${v}</span></div>`)}
+    </div>
+    ${rfPos.encerrado ? null : html`<p className="text-[11px] text-slate-500 mb-3">${rfPos.temMaM ? html`<${Fragment}>Cotação <b>${fBRL(rfPos.pu)}</b> · IR de <b>${fBRL(rfPos.irAberto)}</b> se vendesse hoje${rfPos.partesAb.length > 1 && rfPos.irAberto > 0 ? " (" + etfPartes(rfPos.partesAb) + ")" : ""}.<//>` : html`<${Fragment}>Sem cotação deste mês: usando <b>${fBRL(rfPos.pu)}</b>, a última conhecida. Atualize a Renda Fixa em Cotações.<//>`}</p>`}
+    <${EtfAliqCard} at=${rfAtivo} dispatch=${dispatch} travado=${travado} primeira=${(rfPos.lotes[0] || {}).data || ""}/>
+    ${travado ? html`<div style=${{
+  opacity: .5,
+  pointerEvents: "none"
+ }}>${etfForm}</div>` : etfForm}
+    ${etfPrevTxt}
+    <p className="text-[10px] text-slate-400 mb-3">${etfVende ? "O IR é retido na fonte pela corretora: com o valor da nota no campo, ele prevalece. Em branco, vale o calculado pelo custo médio." : "Corretagem e taxas entram no custo. Não há IOF, custódia nem vencimento."}</p>
+    ${etfTab}
+    ${etfVendas}
+  </div>`;
  const rfBloco = html`<div>
     ${rfAviso}
     ${rfVencAviso}
@@ -11911,9 +12534,9 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
         <span className="block font-black text-slate-700">${fBRL(rfSerie.length ? rfTotRend / rfSerie.length : 0)}</span></div>
     </div>
     <p className="text-[10px] text-slate-400 mb-3">
-      O rendimento de cada mês é a variação do valor do título no período — pelo PU de mercado nos meses marcados,
+      ${rfPos && rfPos.etf ? "O rendimento de cada mês é a variação do valor das cotas, mais o que foi vendido e menos o que foi comprado no mês." : html`O rendimento de cada mês é a variação do valor do título no período — pelo PU de mercado nos meses marcados,
       pela curva nos demais. Meses incompletos (o da aplicação e o do resgate) são rateados por dias úteis, então a
-      soma da coluna fecha exatamente com o rendimento total.
+      soma da coluna fecha exatamente com o rendimento total.`}
     </p>
     <div className="overflow-x-auto border border-slate-100 rounded-xl" style=${{
   maxHeight: "320px"
@@ -11941,12 +12564,12 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     ${barraExtinto}
     ${barraLiquidar}
     <div className="flex gap-1 mb-4 bg-slate-100 rounded-xl p-1">
-      ${(isAluguel ? [ [ "prov", "💰 Proventos" ], [ "irpf", "🏛️ IRPF" ] ] : isRF ? [ [ "ops", "💵 Aplicações" ], [ "rend", "📈 Rendimentos" ], [ "irpf", "🏛️ IRPF" ] ] : isCripto ? [ [ "ops", "📋 Operações" ], [ "irpf", "🏛️ IRPF" ] ] : [ [ "ops", "📋 Operações" ], [ "prov", "💰 Proventos" ], [ "subs", "💧 Subscrição" ], [ "irpf", "🏛️ IRPF" ] ]).map(([k, lb]) => html`
+      ${(isAluguel ? [ [ "prov", "💰 Proventos" ], [ "irpf", "🏛️ IRPF" ] ] : isRF ? [ [ "ops", rfEtf ? "📋 Operações" : "💵 Aplicações" ], [ "rend", "📈 Rendimentos" ], [ "irpf", "🏛️ IRPF" ] ] : isCripto ? [ [ "ops", "📋 Operações" ], [ "irpf", "🏛️ IRPF" ] ] : [ [ "ops", "📋 Operações" ], [ "prov", "💰 Proventos" ], [ "subs", "💧 Subscrição" ], [ "irpf", "🏛️ IRPF" ] ]).map(([k, lb]) => html`
         <button key=${k} onClick=${() => setTab(k)}
           className=${"flex-1 py-2 rounded-lg text-xs font-bold transition-all " + (tab === k ? "bg-white text-blue-600 shadow-sm" : "text-slate-400 hover:text-slate-600")}>${lb}</button>`)}
     </div>
 
-    ${tab === "ops" && isRF ? rfBloco : null}
+    ${tab === "ops" && isRF ? rfEtf ? etfBloco : rfBloco : null}
     ${tab === "rend" ? rfRendBloco : null}
     ${tab === "ops" && !isRF ? html`<div>
       ${opsResumo}
@@ -12289,7 +12912,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     ${tab === "irpf" ? html`<div className="space-y-3">
       <p className="text-xs text-slate-400">Informações para a Declaração de Imposto de Renda (IRPF)</p>
       ${ehRFcod ? html`<${RenomeiaTicker} asset=${asset} ativos=${state.assets} dispatch=${dispatch} onClose=${onClose}/>` : null}
-      ${ehRFcod ? html`<${DeclaraJunto} asset=${asset} ativos=${state.assets} cands=${declCandidatos(asset, state.assets, state.irpf)} dispatch=${dispatch}/>` : null}
+      ${ehRFcod && !ehEtfRF(asset) ? html`<${DeclaraJunto} asset=${asset} ativos=${state.assets} cands=${declCandidatos(asset, state.assets, state.irpf)} dispatch=${dispatch}/>` : null}
       <div className="grid grid-cols-2 gap-3">
         ${ehRFcod ? campoIrpf("Nome do Ativo", html`<${NomeRF} asset=${asset} ativos=${state.assets} dispatch=${dispatch} cls=${INP}/>`) : campoIrpf("Nome do Ativo", html`<input className=${INP} value=${irpfData.nome || asset.name || ""} onInput=${e => dispatch({
   type: "UPD_IRPF",
@@ -12300,7 +12923,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
   }
  })}/>`)}
         ${ehRFcod && ehTesouro(asset.rfTipo) ? campoIrpf("CNPJ Emissor", html`<input className=${INPRO} readOnly value="não se aplica (Tesouro)"
-             title="No Tesouro Direto a declaração usa o CNPJ da corretora que custodia o título"/>`) : isCripto || isETF ? null : campoIrpf(ehRFcod ? "CNPJ Emissor" : "CNPJ", html`<input className=${INP} value=${irpfData.cnpj || ""} onInput=${e => dispatch({
+             title="No Tesouro Direto a declaração usa o CNPJ da corretora que custodia o título"/>`) : isCripto || isETF ? null : campoIrpf(ehEtfRF(asset) ? "CNPJ do Fundo" : ehRFcod ? "CNPJ Emissor" : "CNPJ", html`<input className=${INP} value=${irpfData.cnpj || ehEtfRF(asset) && ETF_RF_CNPJ[tkNorm(tk)] || ""} onInput=${e => dispatch({
   type: "UPD_IRPF",
   ticker: tk,
   p: {
@@ -12376,7 +12999,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
            ${listaPais.some(x => String(x.cod) === String(paisAtivo)) ? null : html`<option value=${paisAtivo}>${paisAtivo}</option>`}
          </select>`)}
       </div>
-            ${ehRFcod && !ehTesouro(asset.rfTipo) && !rfEmissor(asset, state) ? html`<p className="text-[11px] font-bold text-amber-600">⚠️ Falta o CNPJ Emissor (está no comprovante da aplicação). Sem ele, a ficha sai com o CNPJ da corretora.</p>` : null}
+            ${ehRFcod && !ehTesouro(asset.rfTipo) && !rfEmissor(asset, state) ? html`<p className="text-[11px] font-bold text-amber-600">⚠️ ${ehEtfRF(asset) ? "Falta o CNPJ do fundo (está na lâmina e no informe da corretora)" : "Falta o CNPJ Emissor (está no comprovante da aplicação)"}. Sem ele, a ficha sai com o CNPJ da corretora.</p>` : null}
       <div className="grid grid-cols-2 gap-3">
           ${campoIrpf("Setor", html`<select className=${INP} value=${setorVivo}
              onChange=${e => mudaClassif({
@@ -12440,6 +13063,7 @@ function erroTickerRepetido(tk, tipo, rfTipo, venc, assets) {
  const cls = clsEfetiva(ja);
  if (tipo === "RENDA_FIXA" && cls === "RENDA_FIXA") {
   const ini = "Já existe um título com o ticker “" + ja.ticker + "”" + (ja.type === "EXTINTO" ? " (em Liquidados)" : "") + ".\n\n";
+  if (ja.type !== "EXTINTO" && ehEtfRF(rfTipo) && ehEtfRF(ja)) return ini + "Para comprar mais cotas, abra 📋 dele › 📋 Operações e lance uma Compra.";
   if (ja.type !== "EXTINTO" && ehTesouro(rfTipo) && ja.rfVenc === venc) return ini + "É o mesmo papel do Tesouro: abra 📋 dele › 💵 Aplicações e lance uma Aplicação.";
   const ex = tkComVenc(tk, venc, assets);
   return ini + "Cada título precisa de um ticker único. Mesmo título com outro vencimento: acrescente o vencimento." + (ex ? "\nEx.: " + ex : "") + (ja.type !== "EXTINTO" ? "\n\nMesma taxa e mesmo vencimento? É aporte: abra 📋 do título › 💵 Aplicações." : "");
@@ -12467,6 +13091,7 @@ function declPares(asset, assets) {
 }
 
 function declCandidatos(asset, assets, irpf) {
+ if (ehEtfRF(asset)) return [];
  const co = _corrDecl(irpf, asset.ticker), tp = String(asset.rfTipo || "").trim();
  const em = tk => _digCnpj(((irpf || {})[tk] || {}).cnpj), e0 = ehTesouro(tp) ? "" : em(asset.ticker);
  const casa = (p, q) => !p || !q || p === q;
@@ -12634,7 +13259,7 @@ function RenomeiaTicker({asset: asset, ativos: ativos, dispatch: dispatch, onClo
 }
 
 function avisoNovoRF(onOk, cor) {
- const naoTesouro = RF_TIPOS.filter(t => !/^Tesouro/.test(t)).join(", ");
+ const naoTesouro = RF_TIPOS.filter(t => !/^Tesouro/.test(t) && !ehEtfRF(t)).join(", ");
  return html`<div className="space-y-3 text-xs text-slate-600 leading-relaxed">
     <p>Título novo ou aporte num título que você já tem?</p>
     <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-1">
@@ -12645,6 +13270,10 @@ function avisoNovoRF(onOk, cor) {
       <p className="font-bold text-slate-800">🏦 ${naoTesouro}</p>
       <p><b>Mesma taxa e vencimento</b> → aporte no título existente.</p>
       <p><b>Taxa ou vencimento diferente</b> → outro contrato: cadastre um título novo.</p>
+    </div>
+    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-1">
+      <p className="font-bold text-slate-800">📊 ETF de Renda Fixa (B5P211, IMAB11…)</p>
+      <p>Um cadastro por ticker da B3. Comprar mais do mesmo ETF é uma <b>Compra</b> nele.</p>
     </div>
     <div className="flex items-start gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 leading-relaxed">
       <span className="flex-shrink-0">⚠️</span>
@@ -12684,7 +13313,9 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
   rfIsento: false,
   valor: "",
   pu: "",
-  pais: ""
+  pais: "",
+  custos: "",
+  etfAliq: ""
  });
  const s = (k, v) => setF(p => ({
   ...p,
@@ -12755,7 +13386,27 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
    rfInd: sug || p.rfInd
   }));
  };
- const rfCampos = isRF ? html`<div className="border border-indigo-100 bg-indigo-50/40 rounded-xl p-3 space-y-3">
+ const ehEtfF = isRF && ehEtfRF(f.rfTipo);
+ const rfCampos = ehEtfF ? html`<div className="border border-indigo-100 bg-indigo-50/40 rounded-xl p-3 space-y-3">
+      <p className="text-[11px] font-bold text-indigo-500 uppercase tracking-wide">Condições do ETF</p>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Tipo</label>
+          <select className=${I} value=${f.rfTipo} onChange=${e => trocaTipoRF(e.target.value)}>
+            ${rfTiposPara(f.rfTipo).map(t => html`<option key=${t} value=${t}>${t}</option>`)}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Alíquota de IR do fundo *</label>
+          <select className=${I} value=${f.etfAliq} onChange=${e => s("etfAliq", e.target.value)}>
+            <option value="">— escolha —</option>
+            ${ETF_RF_ALIQS.map(([a, t]) => html`<option key=${a} value=${a}>${t}</option>`)}
+          </select>
+        </div>
+      </div>
+      <p className="text-[11px] text-slate-500 leading-relaxed">${AJUDA_PMR}</p>
+      <p className="text-[11px] text-slate-500 leading-relaxed">🔵 IR <b>retido na fonte</b> só na venda, sobre o ganho. Sem IOF, DARF ou come-cotas.</p>
+    </div>` : isRF ? html`<div className="border border-indigo-100 bg-indigo-50/40 rounded-xl p-3 space-y-3">
       <p className="text-[11px] font-bold text-indigo-500 uppercase tracking-wide">Condições do título</p>
       <div className="grid grid-cols-2 gap-3">
         <div>
@@ -12850,7 +13501,18 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
         <input type="date" className=${I} value=${f.data} onInput=${e => s("data", e.target.value)}/>
       </div>
     </div>`;
- const gridNovoRF = ehTD ? gridNovoRFTD : gridNovoRFBanco;
+ const valETF = r2Excel((+f.qty || 0) * (+f.pu || 0) + (+f.custos || 0));
+ const cpETF = (lbl, k, ph) => html`<div><label className=${LBLRF}>${lbl}</label>
+      <input type="number" step="any" min="0" className=${I} value=${f[k]} onInput=${e => s(k, e.target.value)} placeholder=${ph}/></div>`;
+ const gridNovoETF = html`<div className="grid grid-cols-2 gap-3">
+      ${cpETF("Cotas *", "qty", "Ex: 50")}
+      ${cpETF("Preço por cota R$ *", "pu", "Ex: 112,48")}
+      ${cpETF("Custos R$", "custos", "corretagem e taxas")}
+      <div><label className=${LBLRF}>Custo total</label><input className=${I + " bg-slate-100 text-slate-500"} value=${fNum2(valETF)} disabled/></div>
+      <div><label className=${LBLRF}>Data da compra *</label>
+        <input type="date" className=${I} value=${f.data} onInput=${e => s("data", e.target.value)}/></div>
+    </div>`;
+ const gridNovoRF = ehEtfF ? gridNovoETF : ehTD ? gridNovoRFTD : gridNovoRFBanco;
  const pmDeriv = !isNew && !!(init && init._derivado);
  const sufUS = f.type === "ETF_IR" || f.type === "ETF_US" ? " US$" : "";
  const lblQtd = "Qtd" + (pmDeriv ? " (auto)" : "");
@@ -12917,6 +13579,52 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
     rfTipo: f.rfTipo || "",
     rfIsento: !!RF_ISENTOS[String(f.rfTipo || "").trim()]
    };
+   if (ehEtfF && isNew) {
+    if (!(+f.etfAliq > 0)) {
+     alert("Escolha a alíquota de IR do fundo (está na lâmina).");
+     return;
+    }
+    if (!(+f.qty > 0)) {
+     alert("Informe a quantidade de cotas.");
+     return;
+    }
+    if (!(+f.pu > 0)) {
+     alert("Informe o preço por cota.");
+     return;
+    }
+    if (+f.custos < 0) {
+     alert("Custos não podem ser negativos.");
+     return;
+    }
+    const errD = rfDataErro(f.data, "compra", null, hojeISO());
+    if (errD) {
+     alert(errD);
+     return;
+    }
+    onSave({
+     ...rfBase,
+     ticker: tkNorm(f.ticker),
+     rfInd: "",
+     rfPct: 0,
+     rfTaxa: 0,
+     rfVenc: "",
+     rfAliq: [ {
+      de: "",
+      aliq: +f.etfAliq
+     } ],
+     qty: 1,
+     avgPx: valETF,
+     curPx: +f.pu,
+     _firstOp: {
+      data: f.data,
+      valor: valETF,
+      qty: +f.qty,
+      pu: +f.pu,
+      custos: +f.custos || 0
+     }
+    });
+    return;
+   }
    if (infoRF.taxa && !+f.rfTaxa) {
     alert("Informe a taxa % ao ano do título.");
     return;
@@ -13042,7 +13750,7 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
     <div className="grid grid-cols-2 gap-3">
       <div>
         <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Ticker *</label>
-        <input className=${I} value=${f.ticker} onInput=${e => s("ticker", e.target.value.toUpperCase())} required placeholder=${isRF ? "Ex: CDB BTG 100% CDI DEZ/28" : "Ex: PETR4"}/>
+        <input className=${I} value=${f.ticker} onInput=${e => s("ticker", e.target.value.toUpperCase())} required placeholder=${isRF ? ehEtfRF(f.rfTipo) ? "Ex: B5P211" : "Ex: CDB BTG 100% CDI DEZ/28" : "Ex: PETR4"}/>
       </div>
       <div>
         <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Tipo *</label>
@@ -15228,7 +15936,7 @@ function AssetTable({type: assetType, state: state, dispatch: dispatch, excluir:
    whiteSpace: "nowrap"
   }}>${a.name}</td>
         <td className="px-2 py-2">${a.type === "EXTINTO" ? html`<span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200">${ORIGEM_LABEL[a.origem] || "—"}</span>` : html`<${CBadge} v=${a.caract}/>`}</td>
-        <td className=${"px-2 py-2 text-right text-sm text-slate-600 " + (ehRF ? "whitespace-nowrap" : "tabular-nums")}>${ehRF ? rfp ? rfp.rotulo : rfRotulo(a) : assetType === "CRIPTO" ? fNum8(a.qty) : isEtfDual ? fQty5(a.qty) : fNum(a.qty)}</td>
+        <td className=${"px-2 py-2 text-right text-sm text-slate-600 " + (ehRF ? "whitespace-nowrap" : "tabular-nums")}>${ehRF ? rfp && rfp.etf ? html`<${Fragment}><span>${rfp.rotulo}</span><span className="block text-[10px] text-slate-400 font-normal">${fQtyVar(rfp.qtdRest)} cotas</span><//>` : rfp ? rfp.rotulo : rfRotulo(a) : assetType === "CRIPTO" ? fNum8(a.qty) : isEtfDual ? fQty5(a.qty) : fNum(a.qty)}</td>
         ${celulasValor}
         <td className="px-2 py-2 whitespace-nowrap">
           <div className="flex gap-4 justify-end items-center">
@@ -15765,6 +16473,31 @@ async function syncClasse(state, dispatch, classe, onMsg, sig) {
  });
 }
 
+async function syncEtfRF(state, dispatch, msg, sig) {
+ const l = (state.assets || []).filter(a => a.type === "RENDA_FIXA" && ehEtfRF(a) && !(state.manualPx || {})[a.ticker]);
+ if (!l.length || cancelado(sig)) return {
+  n: 0,
+  erros: [],
+  notas: []
+ };
+ const st2 = {
+  ...state,
+  assets: l.map(a => ({
+   ...a,
+   type: "FII"
+  }))
+ };
+ const d2 = a => {
+  if (a.type !== "UPD_SYNC_CLS") dispatch(a);
+ };
+ const r = await (nativoRede() ? syncComYahoo : syncClasseNu)(st2, d2, "FII", msg, sig);
+ return {
+  ...r,
+  notas: r.notas || [],
+  erros: (r.erros || []).map(e => e.indexOf(AT.FII.short + ":") === 0 ? "ETF de Renda Fixa:" + e.slice(AT.FII.short.length + 1) : e)
+ };
+}
+
 async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
  const msg = onMsg || (() => {});
  const manual = state.manualPx || {};
@@ -15899,10 +16632,16 @@ async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
    });
    stamp();
   }
+  const et = await syncEtfRF(state, dispatch, msg, sig);
+  if (et.n) stamp();
   return {
    classe: classe,
-   n: novos + Object.keys(prices).length,
-   erros: erros
+   n: novos + Object.keys(prices).length + et.n,
+   erros: erros.concat(et.erros),
+   notas: et.notas,
+   cota: et.cota || null,
+   nYahoo: et.nYahoo || 0,
+   reserva: et.reserva || []
   };
  }
  if (classe === "ACAO" || classe === "FII") {
@@ -16466,7 +17205,7 @@ function LacunasCard({state: state, dispatch: dispatch}) {
  const lacunas = useMemo(() => {
   const out = [];
   (state.assets || []).forEach(a => {
-   if (a.type === "RENDA_FIXA" || a.type === "ALUGUEL" || a.type === "OUTROS" || a.type === "EXTINTO") return;
+   if (a.type === "RENDA_FIXA" && !ehEtfRF(a) || a.type === "ALUGUEL" || a.type === "OUTROS" || a.type === "EXTINTO") return;
    const b = buracosPx(state.pxHist, a.ticker, pisoPx(state, a.ticker));
    if (b.length) out.push({
     tk: a.ticker,
@@ -16763,7 +17502,7 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
   const online = !!SYNCABLE[type];
   const ehRFq = type === "RENDA_FIXA";
   const isOpen = openGrp[type] !== false;
-  const manuaisCls = ehRFq ? [] : tAssets.filter(a => !!mp[a.ticker]).map(a => a.ticker);
+  const manuaisCls = tAssets.filter(a => !!mp[a.ticker] && (!ehRFq || ehEtfRF(a))).map(a => a.ticker);
   const btnLib = manuaisCls.length > 0 ? html`<button
           onClick=${e => {
    e.stopPropagation();
@@ -16805,7 +17544,7 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
   }} className="p-3">
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
             ${tAssets.map(a => {
-   const isM = !ehRFq && !!mp[a.ticker];
+   const semPx = ehRFq && !ehEtfRF(a), isM = !semPx && !!mp[a.ticker];
    const cls = "flex items-center gap-1.5 rounded-xl p-2.5 border " + (isM ? "border-amber-300 bg-amber-50" : manual[a.ticker] ? "border-blue-300 bg-blue-50" : "border-slate-100 bg-slate-50");
    const selo = isM ? html`<span className="ml-1 px-1 rounded bg-amber-100 text-amber-700 text-[9px] font-bold">M</span>` : "";
    const clr = isM ? html`<button onClick=${() => dispatch({
@@ -16818,7 +17557,7 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
     [a.ticker]: e.target.value
    }))}
                   className="w-20 border border-slate-200 rounded-lg px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400 bg-white"/>`;
-   if (ehRFq) {
+   if (semPx) {
     const mam = !!rfMarcado[a.ticker];
     campo = html`<span title=${mam ? "PU de mercado do Tesouro, do mês corrente" : "Sem PU do mês corrente — o valor vem da curva do indexador"}
                   className=${"text-[9px] font-bold rounded px-1.5 py-1 whitespace-nowrap flex-shrink-0 border " + (mam ? "text-emerald-600 bg-emerald-50 border-emerald-100" : "text-indigo-500 bg-indigo-50 border-indigo-100")}>
@@ -17689,6 +18428,10 @@ function resgatesRFdoAno(state, ano) {
     liq: b.liquidoCx,
     isento: !!p.isento,
     encerrado: true,
+    ...p.etf ? {
+     etf: true,
+     prejEtf: b.rend < 0
+    } : {},
     rendLiq: r2Excel((+b.rend || 0) - (+b.ir || 0) - (+b.iof || 0))
    });
   });
@@ -17725,8 +18468,9 @@ function IRClasseRF({state: state, ano: ano, aberta: aberta, onToggle: onToggle}
  const cor = at.color || "#6366f1";
  const rs = resgatesRFdoAno(state, ano);
  const totIR = rs.reduce((t, r) => t + (+r.ir || 0), 0);
- const totRend = rs.reduce((t, r) => t + (+r.rend || 0), 0);
- const totRendLiq = rs.reduce((t, r) => t + (+r.rendLiq || 0), 0);
+ const rsD = rs.filter(r => !r.prejEtf), nPrej = rs.length - rsD.length;
+ const totRend = rsD.reduce((t, r) => t + (+r.rend || 0), 0);
+ const totRendLiq = rsD.reduce((t, r) => t + (+r.rendLiq || 0), 0);
  const totCust = rs.reduce((t, r) => t + (+r.cust || 0), 0);
  const cab = html`<button onClick=${onToggle}
     className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-slate-50 text-left">
@@ -17747,7 +18491,7 @@ function IRClasseRF({state: state, ano: ano, aberta: aberta, onToggle: onToggle}
  const linhas = rs.length ? rs.map(r => html`<tr key=${r.id || r.tk} className="border-t border-slate-50">
       <td className="px-3 py-2">
         <div className="text-xs font-bold text-slate-700">${r.tk}</div>
-        <div className="text-[10px] text-slate-400">${r.tipo}${r.parcial ? " · resgate parcial" : ""}${r.encerrado ? "" : " · vencido, resgate não lançado"}</div>
+        <div className="text-[10px] text-slate-400">${r.tipo}${r.prejEtf ? " · prejuízo: não compensa, fora do IRPF" : r.etf ? " · venda" : r.parcial ? " · resgate parcial" : ""}${r.encerrado ? "" : " · vencido, resgate não lançado"}</div>
       </td>
       <td className="px-3 py-2 text-xs text-slate-500 whitespace-nowrap">${fDate(r.data)}</td>
       <td className="px-3 py-2 text-xs text-right tabular-nums text-slate-500">${fBRL(r.aplicado)}</td>
@@ -17755,7 +18499,7 @@ function IRClasseRF({state: state, ano: ano, aberta: aberta, onToggle: onToggle}
       <td className="px-3 py-2 text-xs text-right tabular-nums text-slate-400">${fBRL(r.rend)}</td>
       <td className="px-3 py-2 text-xs text-right tabular-nums text-rose-500">${r.isento ? "isento" : fBRL(r.ir)}</td>
       <td className="px-3 py-2 text-xs text-right tabular-nums text-rose-400">${r.iof > 0 ? fBRL(r.iof) : "—"}</td>
-      <td className="px-3 py-2 text-xs text-right tabular-nums font-black text-emerald-600 bg-emerald-50/60">${fBRL(r.rendLiq)}</td>
+      <td className="px-3 py-2 text-xs text-right tabular-nums font-black text-emerald-600 bg-emerald-50/60">${r.prejEtf ? "—" : fBRL(r.rendLiq)}</td>
       <td className="px-3 py-2 text-xs text-right tabular-nums text-teal-600">${fBRL(r.liq)}</td>
     </tr>`) : html`<tr><td colSpan=${9} className="text-center py-6 text-slate-300 text-sm">
       Nenhum resgate de Renda Fixa em ${ano}.</td></tr>`;
@@ -17798,7 +18542,7 @@ function IRClasseRF({state: state, ano: ano, aberta: aberta, onToggle: onToggle}
         — rendimento bruto ${fBRL(totRend)} menos o IR retido ${fBRL(totIR)}. O <b>Creditado</b> é outra coisa:
         é o dinheiro que entrou na conta (bruto menos IOF e IR), e não vai em Rendimentos.${totCust > 0 ? html` A custódia da B3 do período
         (${fBRL(totCust)}) não entra aqui — é <b>tarifa</b> debitada em conta, não imposto, e não vai em
-        Rendimentos.` : html` A taxa de custódia da B3 não é imposto — é tarifa, e não entra em Rendimentos.`}</p>` : null}
+        Rendimentos.` : html` A taxa de custódia da B3 não é imposto — é tarifa, e não entra em Rendimentos.`}${nPrej ? html` <b>${nPrej === 1 ? "Uma venda" : nPrej + " vendas"} de ETF com prejuízo</b> ${nPrej === 1 ? "ficou" : "ficaram"} fora dos totais: não compensa com outros ativos.` : null}</p>` : null}
     </div>
   </${Card}>`;
 }
@@ -18767,7 +19511,30 @@ function pdfNaoSeAplica(doc, y, txt) {
  return y + 24;
 }
 
-function extColsOps(cls) {
+function extColsOps(cls, ext) {
+ if (ext && ext.rf && ext.rf.etf) return [ {
+  lbl: "Data",
+  w: 18
+ }, {
+  lbl: "Tipo",
+  w: 16
+ }, {
+  lbl: "Cotas",
+  w: 18,
+  al: "r"
+ }, {
+  lbl: "Preço",
+  w: 18,
+  al: "r"
+ }, {
+  lbl: "Custos",
+  w: 15,
+  al: "r"
+ }, {
+  lbl: "Valor",
+  w: 18,
+  al: "r"
+ } ];
  if (cls === "ETF_US") return [ {
   lbl: "Tipo",
   w: 16
@@ -18928,6 +19695,21 @@ function extColsOps(cls) {
 function extLinhasOps(ext) {
  const cls = ext.meta.cls;
  return ext.ops.map(h => {
+  if (ext.rf && ext.rf.etf) return {
+   c: [ {
+    t: fDate(h.data)
+   }, {
+    t: h.tipo === "A" ? "Compra" : "Venda"
+   }, {
+    t: fQtyVar(+h.qty || 0)
+   }, {
+    t: fNum2(+h.pu || 0)
+   }, {
+    t: +h.custos > 0 ? fNum2(+h.custos) : "—"
+   }, {
+    t: fNum2(+h.valor || 0)
+   } ]
+  };
   if (cls === "RENDA_FIXA") return {
    c: [ {
     t: fDate(h.data)
@@ -19361,7 +20143,7 @@ function pdfDocExtrato(jsPDF, ext) {
    if (v.temBaixa && v.aberta) {
     const bx = rf.baixas || [];
     const brutoBx = bx.reduce((t, b) => t + (+b.bruto || 0), 0);
-    y = pdfNota(doc, y, "O título tem " + bx.length + " resgate(s) parcial(is) já baixado(s), " + "somando " + fNum2(brutoBx) + " de bruto. O quadro acima é o que SOBROU em carteira " + "— é este o valor de Bens e Direitos.");
+    y = pdfNota(doc, y, (rf.etf ? "O ETF tem " + bx.length + " venda(s) já baixada(s), " : "O título tem " + bx.length + " resgate(s) parcial(is) já baixado(s), ") + "somando " + fNum2(brutoBx) + " de bruto. O quadro acima é o que SOBROU em carteira " + "— é este o valor de Bens e Direitos.");
    }
   }
  } else if (cls === "ETF_IR" || cls === "ETF_US") {
@@ -19427,7 +20209,7 @@ function pdfDocExtrato(jsPDF, ext) {
  if (!abas.ops) {
   pdfNaoSeAplica(doc, yO + 2, "Aluguel de Ativos não tem operações: o que existe são os créditos mensais do empréstimo, listados na página de Proventos.");
  } else {
-  pdfTabela(doc, yO + 1, extColsOps(cls), extLinhasOps(ext), {
+  pdfTabela(doc, yO + 1, extColsOps(cls, ext), extLinhasOps(ext), {
    novaPagina: novaPagina,
    vazio: "Nenhuma operação no período."
   });
@@ -19442,7 +20224,7 @@ function pdfDocExtrato(jsPDF, ext) {
    doc.setFont("helvetica", "normal");
    doc.setFontSize(7.6);
    doc.setTextColor(...PDF_CINZA);
-   doc.text(doc.splitTextToSize("O rendimento de cada mês é a variação do valor de curva no período. Meses incompletos são rateados por dias úteis, então a soma da coluna fecha com o rendimento total.", PDF_A4.W), PDF_A4.L, yP);
+   doc.text(doc.splitTextToSize(ext.rf && ext.rf.etf ? "O rendimento de cada mês é a variação do valor das cotas, mais o que foi vendido e menos o que foi comprado no mês." : "O rendimento de cada mês é a variação do valor de curva no período. Meses incompletos são rateados por dias úteis, então a soma da coluna fecha com o rendimento total.", PDF_A4.W), PDF_A4.L, yP);
    yP += 8;
   }
   pdfTabela(doc, yP + 1, extColsProv(cls), extLinhasProv(ext), {
@@ -20805,7 +21587,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
    const rfPorQtd = rfQtd > 0;
    const rfPuAtual = rfPorQtd ? a.curPx / rfQtd : a.curPx;
    const rfPuMed = rfPorQtd ? a.avgPx / rfQtd : a.avgPx;
-   const pxPad = ehRFsim ? rfPuAtual : a.curPx;
+   const pxPad = ehRFsim ? rfS && rfS.etf ? rfS.pu : rfPuAtual : a.curPx;
    const qS = simQtd(a, s.qty);
    const qB = naoNeg(qS), pB = naoNeg(s.px !== undefined ? s.px : pxPad);
    const r = rSim[AT[a.type]?.cur] || 1, cost = qB * pB * r;
@@ -23558,7 +24340,7 @@ function TravaBox({aberto: aberto, onToggle: onToggle}) {
   </${Card}>`;
 }
 
-const APP_DATA = "22/12/2026";
+const APP_DATA = "23/12/2026";
 
 function SobreBox({aberto: aberto, onToggle: onToggle}) {
  const sis = useSistema();
