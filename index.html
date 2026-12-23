@@ -4913,6 +4913,11 @@ const fPct = v => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
 
 const fPctAbs = v => `${(v * 100).toFixed(1)}%`;
 
+const fPct2 = v => {
+ const t = ((+v || 0) * 100).toFixed(2);
+ return (+t === 0 ? "0.00" : t).replace(".", ",") + "%";
+};
+
 const fNum = v => (+v).toLocaleString("pt-BR", {
  maximumFractionDigits: 6
 });
@@ -6265,7 +6270,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.15.0";
+const APP_VER = "v2.15.1";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -12872,7 +12877,7 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
  });
  const limFld = temLimite ? html`<div>
         <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Limite de Risco (%)</label>
-        <input type="number" step="0.1" min="0" max="100" className=${I} value=${f.limRisco} onInput=${e => s("limRisco", e.target.value)} placeholder="Ex: 5 (para 5%)"/>
+        <input type="number" step="0.01" min="0" max="100" className=${I} value=${f.limRisco} onInput=${e => s("limRisco", e.target.value)} placeholder="Ex: 1,88 (para 1,88%)"/>
       </div>` : html`<p className="text-[11px] text-slate-400 bg-slate-50 rounded-lg px-3 py-2">ℹ️ <b>${(AT[f.type] || {}).label || f.type}</b> não tem limite de risco: não tem cotação nem peso na carteira, e não entra na Simulação.</p>`;
  const sub = e => {
   e.preventDefault();
@@ -13956,12 +13961,14 @@ function fabricaRotuloFatia(fMin, fMax) {
  return function(p) {
   if (!p || !(p.percent > 0)) return "";
   const rad = Math.PI / 180;
-  const txt = (p.percent * 100).toFixed(1).replace(".", ",") + "%";
+  const txt = fPct2(p.percent);
   const anel = p.outerRadius - p.innerRadius;
   const r = p.innerRadius + anel * .5;
-  const larg = largRotulo(txt);
+  const larg = largRotulo(txt) * 1.1;
   const alvo = fMin + (fMax - fMin) * Math.min(1, Math.sqrt(p.percent / .18));
-  const lim = Math.min(alvo, fMax, 2 * Math.PI * r * p.percent * .9 / larg, anel * .85 / larg, anel * .5);
+  const sn = Math.abs(Math.sin(p.midAngle * rad)), cs = Math.abs(Math.cos(p.midAngle * rad));
+  const corda = 2 * Math.PI * r * p.percent * .9;
+  const lim = Math.min(alvo, fMax, Math.max(corda / larg, Math.min(corda / (larg * sn + cs), anel * .82 / (larg * cs + sn))), anel * .82 / larg, anel * .5);
   if (lim < fMin) return "";
   const f = Math.round(lim);
   const x = p.cx + r * Math.cos(-p.midAngle * rad), y = p.cy + r * Math.sin(-p.midAngle * rad);
@@ -14368,8 +14375,8 @@ function Dashboard({state: state}) {
   return () => ro.disconnect();
  }, []);
  const pieCompacto = pieW < 600;
- const PIE_LEG_BASE = pieCompacto ? 205 : 265;
- const PIE_GAP = 32;
+ const PIE_LEG_BASE = pieCompacto ? 240 : 277;
+ const PIE_GAP = pieCompacto ? 14 : 20;
  const pieLado = pieW >= 410;
  const PIE_BOX_MAX = 380;
  const PIE_LEG_TETO = 120;
@@ -14380,13 +14387,17 @@ function Dashboard({state: state}) {
  const pieRInt = Math.round(pieR * .58);
  const pieFonteMax = Math.max(11, Math.min(20, Math.round(pieBox / 21)));
  const rotFatia = useMemo(() => fabricaRotuloFatia(8, pieFonteMax), [ pieFonteMax ]);
- const clsPct = pieCompacto ? "w-[30px]" : "w-10";
- const clsVal = pieCompacto ? "w-[70px]" : "w-[88px]";
+ const wPct = {
+  width: pieCompacto ? "38px" : "45px"
+ };
+ const wVal = {
+  width: pieCompacto ? "84px" : "92px"
+ };
  const clsGap = pieCompacto ? "gap-1" : "gap-1.5";
  const clsFonte = pieCompacto ? "text-[11px]" : "text-xs";
  const pieTxtTot = fBRL(pieView.tot);
  const pieFonteTot = Math.max(9, Math.min(Math.round(pieBox * .058), Math.floor(pieRInt * 1.68 / (pieTxtTot.length * .6))));
- const pieMioloPct = pieView.caminho.length && pieTot > 0 ? (pieView.tot / pieTot * 100).toFixed(1).replace(".", ",") + "% da carteira" : "100% da carteira";
+ const pieMioloPct = pieView.caminho.length && pieTot > 0 ? fPct2(pieView.tot / pieTot) + " da carteira" : "100% da carteira";
  const pieMioloRot = pieView.caminho.length ? pieView.eixo.niveis[pieView.caminho.length - 1].rot(pieView.caminho[pieView.caminho.length - 1]) : "Total";
  const pieTrilha = pieView.caminho.length ? pieView.caminho.map((k, i) => pieView.eixo.niveis[i].rot(k)).join(" › ") : HIST_LABELS[Math.min(pieIdx, 95)] || "Atual";
  const tipPizza = ({active: active, payload: payload}) => {
@@ -14814,18 +14825,18 @@ function Dashboard({state: state}) {
             ${pieView.caminho.length > 0 && html`<div className="flex items-center justify-between text-[9px] font-bold text-slate-300 uppercase tracking-wider pb-1 mb-1 border-b border-slate-100">
               <span className="min-w-0">${pieView.nivel.nome}</span>
               <span className=${"flex items-center flex-shrink-0 " + clsGap}>
-                <span className=${clsPct + " text-right"}>% ${pieView.pai.nome}</span>
-                <span className=${clsPct + " text-right"}>% cart.</span>
-                <span className=${clsVal + " text-right"}>Valor</span>
+                <span className="text-right" style=${wPct}>% ${pieView.pai.nome}</span>
+                <span className="text-right" style=${wPct}>% cart.</span>
+                <span className="text-right" style=${wVal}>Valor</span>
               </span>
             </div>`}
             <div className="space-y-1.5">
             ${pieView.data.map((d, i) => {
-  const pctV = pieView.tot > 0 ? (d.value / pieView.tot * 100).toFixed(1).replace(".", ",") : "";
-  const pctT = pieTot > 0 ? (d.value / pieTot * 100).toFixed(1).replace(".", ",") : "";
+  const pctV = pieView.tot > 0 ? fPct2(d.value / pieView.tot) : "";
+  const pctT = pieTot > 0 ? fPct2(d.value / pieTot) : "";
   return html`<div key=${d.key || i}
                 onClick=${() => pieDesce(d.key)}
-                title=${pieView.desce ? "Abrir " + pieView.proximo.plural + " de " + d.name : d.name + " · " + pctV + "% " + (pieView.pai ? pieView.pai.posse : "da carteira") + (pieView.caminho.length ? " · " + pctT + "% da carteira" : "")}
+                title=${pieView.desce ? "Abrir " + pieView.proximo.plural + " de " + d.name : d.name + " · " + pctV + " " + (pieView.pai ? pieView.pai.posse : "da carteira") + (pieView.caminho.length ? " · " + pctT + " da carteira" : "")}
                 className=${"flex items-center justify-between rounded-md px-1 py-0.5 " + clsFonte + " " + (pieView.desce ? "cursor-pointer hover:bg-slate-50" : "")}>
                 <span className="flex items-center gap-1.5 text-slate-500 min-w-0">
                   <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style=${{
@@ -14834,9 +14845,9 @@ function Dashboard({state: state}) {
                   <${LegNome} txt=${d.name}/>
                 </span>
                 <span className=${"flex items-center flex-shrink-0 " + clsGap}>
-                  <span className=${"text-slate-500 font-semibold text-right " + clsPct}>${pctV ? pctV + "%" : ""}</span>
-                  ${pieView.caminho.length > 0 && html`<span className=${"text-slate-300 text-right " + clsPct}>${pctT ? pctT + "%" : ""}</span>`}
-                  <span className=${"font-semibold text-slate-700 text-right " + clsVal}>${fBRL(d.value)}</span>
+                  <span className="text-slate-500 font-semibold text-right tabular-nums" style=${wPct}>${pctV}</span>
+                  ${pieView.caminho.length > 0 && html`<span className="text-slate-300 text-right tabular-nums" style=${wPct}>${pctT}</span>`}
+                  <span className="font-semibold text-slate-700 text-right tabular-nums whitespace-nowrap" style=${wVal}>${fBRL(d.value)}</span>
                 </span>
               </div>`;
  })}
@@ -20225,8 +20236,8 @@ function calibragemLimites(assets, elastCfg) {
  const somaAlvo = (assets || []).filter(naSimulacao).reduce((s, a) => s + alvoRisco(+a.limRisco || 0, elastDe(st, a)), 0);
  const alvoLim = somaAlvo > 0 ? soma / somaAlvo : 1 + ELAST_PADRAO;
  const falta = (alvoLim - soma) * 100;
- const pp = alvoLim * 100, rot = (Math.abs(pp - Math.round(pp)) < .05 ? String(Math.round(pp)) : pp.toFixed(1).replace(".", ",")) + "%";
- const dif = soma - alvoLim, ok = Math.abs(dif) < 5e-4;
+ const pp = alvoLim * 100, rot = (Math.abs(pp - Math.round(pp)) < .005 ? String(Math.round(pp)) : pp.toFixed(2).replace(".", ",")) + "%";
+ const dif = soma - alvoLim, ok = Math.abs(dif) < 5e-5;
  const r = {
   soma: soma,
   somaAlvo: somaAlvo,
@@ -20241,7 +20252,7 @@ function calibragemLimites(assets, elastCfg) {
   bd: "#bbf7d0",
   msg: "calibrado no alvo de " + rot
  };
- if (soma < .9995) return {
+ if (soma < .99995) return {
   ...r,
   cor: "#dc2626",
   bg: "#fee2e2",
@@ -20260,7 +20271,7 @@ function calibragemLimites(assets, elastCfg) {
   cor: "#ca8a04",
   bg: "#fef9c3",
   bd: "#fef08a",
-  msg: falta.toFixed(1) + " pp abaixo do alvo de " + rot
+  msg: falta.toFixed(2).replace(".", ",") + " pp abaixo do alvo de " + rot
  };
 }
 
@@ -20609,7 +20620,7 @@ function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativo
       <b className="text-slate-800">${x.ticker}</b>
       <span className="text-slate-400">${Tn.label}${temCls(x.type) ? "" : " · classe nova"}${x.liq ? " · liquidado" : ""}</span>
       <span className="text-slate-500 tabular-nums ml-auto">${simFmtQ(x.type, q)} × ${fCur(p, Tn.cur)} = <b>${fCur(q * p, Tn.cur)}</b></span>
-      <span className="text-slate-400 tabular-nums">${naoNeg(l) > 0 ? "limite " + fPctAbs(naoNeg(l)) : "sem limite"}</span>
+      <span className="text-slate-400 tabular-nums">${naoNeg(l) > 0 ? "limite " + fPct2(naoNeg(l)) : "sem limite"}</span>
       <button type="button" title=${"Tirar " + x.ticker + " da simulação"} onClick=${() => {
    setMsg(null);
    onRemove(x.id);
@@ -20627,7 +20638,7 @@ function SimNovoBox({novos: novos, sims: sims, limSim: limSim, rSim: rSim, ativo
           </select></label>`}
         ${caixa("cart", "Ajustar na carteira", true, "O limite de " + x.ticker + " sai de todos os ativos da carteira, proporcional ao limite de cada um")}
         ${(excede || {})[x.id] && html`<span className="text-[10px] font-bold text-red-600">${x.adj === "cls" && !de ? "⚠ escolha em “ajustar” de qual classe sai o limite" : "⚠ o limite pedido passa do que há para descontar — ajuste parcial"}</span>`}
-        ${qd && html`<div className="w-full text-[10px] font-bold text-red-600 leading-snug">⚠ Cai mais da metade: ${qd.map(q => q.ticker + " " + fPctAbs(q.de) + " → " + fPctAbs(q.para)).join(" · ")}. Sugestão: ${x.adj === "cls" ? "escolha outra classe em “ajustar”, " : ""}use a outra opção ou ajuste os limites à mão (desmarque a caixa).</div>`}
+        ${qd && html`<div className="w-full text-[10px] font-bold text-red-600 leading-snug">⚠ Cai mais da metade: ${qd.map(q => q.ticker + " " + fPct2(q.de) + " → " + fPct2(q.para)).join(" · ")}. Sugestão: ${x.adj === "cls" ? "escolha outra classe em “ajustar”, " : ""}use a outra opção ou ajuste os limites à mão (desmarque a caixa).</div>`}
       </div>
     </div>`;
  });
@@ -20861,11 +20872,11 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
  const elCls = [ ...new Set(vivosT.map(a => a.type)) ].map(k => elastDe(stEl, k));
  const elUnica = elCls.length && elCls.every(e => e === elCls[0]) ? elCls[0] : null;
  const pesoTot = totNew > 0 ? 1 : 0;
- const difPP = Math.abs(fech.dif) * 100;
- const metaTxt = fPctAbs(fech.alvoLim);
- const fechTxt = fech.ok ? "✓ fecha em " + metaTxt : fech.dif < 0 ? "faltam " + difPP.toFixed(1) + " pp para " + metaTxt : difPP.toFixed(1) + " pp acima de " + metaTxt;
- const fechNota = elUnica !== null ? "elasticidade " + fElast(elUnica) + "%" : "elasticidades por classe · os alvos somam " + fPctAbs(fech.somaAlvo);
- const dicaFech = "Σ dos limites de todas as classes: " + fPctAbs(fech.soma) + ". Ela deve fechar em " + metaTxt + (elUnica !== null ? " = 100% × (1 + " + fElast(elUnica) + "% de elasticidade)" : " — com elasticidades diferentes, é onde os alvos somam 100%") + ". A soma dos pesos fecha sempre em 100%. Ajuste os limites na coluna Limite %; a elasticidade fica em " + CAMINHO_ELAST + ".";
+ const difTxt = (Math.abs(fech.dif) * 100).toFixed(2).replace(".", ",");
+ const metaTxt = fPct2(fech.alvoLim);
+ const fechTxt = fech.ok ? "✓ fecha em " + metaTxt : fech.dif < 0 ? "faltam " + difTxt + " pp para " + metaTxt : difTxt + " pp acima de " + metaTxt;
+ const fechNota = elUnica !== null ? "elasticidade " + fElast(elUnica) + "%" : "elasticidades por classe · os alvos somam " + fPct2(fech.somaAlvo);
+ const dicaFech = "Σ dos limites de todas as classes: " + fPct2(fech.soma) + ". Ela deve fechar em " + metaTxt + (elUnica !== null ? " = 100% × (1 + " + fElast(elUnica) + "% de elasticidade)" : " — com elasticidades diferentes, é onde os alvos somam 100%") + ". A soma dos pesos fecha sempre em 100%. Ajuste os limites na coluna Limite %; a elasticidade fica em " + CAMINHO_ELAST + ".";
  const linhasCalc = Object.values(calc.byA);
  const temCompra = linhasCalc.some(x => x.qB > 0), temVenda = linhasCalc.some(x => x.qV > 0);
  const hasAny = temCompra || temVenda;
@@ -20901,11 +20912,11 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
   };
   const detQ = qIds.map(id => {
    const a = ativoDe(id);
-   return "❄️ " + (a.ticker || id) + (cong(a) ? ": entra em quarentena (limite de " + fPctAbs(+a.limRisco || 0) + " guardado)" : ": sai da quarentena (limite volta a " + fPctAbs(limEf(a)) + ")");
+   return "❄️ " + (a.ticker || id) + (cong(a) ? ": entra em quarentena (limite de " + fPct2(+a.limRisco || 0) + " guardado)" : ": sai da quarentena (limite volta a " + fPct2(limEf(a)) + ")");
   });
   const det = ids.map(id => {
    const a = assets.filter(x => x.id === id)[0] || {};
-   return (a.ticker || id) + ": " + fPctAbs(+a.limRisco || 0) + " → " + fPctAbs(limEf(a));
+   return (a.ticker || id) + ": " + fPct2(+a.limRisco || 0) + " → " + fPct2(limEf(a));
   });
   const oQue = [ ids.length ? ids.length === 1 ? "o limite simulado" : "os " + ids.length + " limites simulados" : "", qIds.length ? "a quarentena" : "" ].filter(Boolean).join(" e ");
   if (!window.confirm("Gravar na carteira " + oQue + "?\n\n" + detQ.concat(det).join("\n") + "\n\nPassam a valer no Painel, na Carteira e no backup.")) return;
@@ -21036,7 +21047,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
         </div>
         <span className="text-[11px] font-black tabular-nums" style=${{
   color: corCx
- }}>${(pctUso * 100).toFixed(0)}% usado</span>
+ }}>${fPct2(pctUso)} usado</span>
       </div>` : html`<p className="text-[11px] text-slate-300 font-semibold mt-2">defina o caixa inicial para acompanhar o orçamento</p>`;
  const cxCaixaFim = temCx ? html`<p className="text-[11px] font-bold tabular-nums" style=${{
   color: corCx
@@ -21065,7 +21076,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
       ${!topoAberto && html`<div className="flex items-center gap-x-4 gap-y-1 flex-wrap text-xs">
         <span className="text-slate-400">Investido <b className="text-slate-600 tabular-nums">${fBRL(invNow)}</b></span>
         <span className="text-slate-400">Patrimônio <b className="text-slate-800 tabular-nums">${fBRL(portNow)}</b></span>
-        <span className=${"font-bold tabular-nums " + corLP}>${fBRL(lpNow)} · ${fPctAbs(lpPctNow)}</span>
+        <span className=${"font-bold tabular-nums " + corLP}>${fBRL(lpNow)} · ${fPct2(lpPctNow)}</span>
         ${temCompra && html`<span className="text-emerald-600 font-bold tabular-nums">+ ${fBRL(calc.extra)} a investir</span>`}
         ${temVenda && html`<span className="text-red-600 font-bold tabular-nums">− ${fBRL(calc.vendas)} a vender</span>`}
       </div>`}
@@ -21086,7 +21097,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
         <${Card} className="p-3.5">
           <p className="text-[11px] text-slate-400 uppercase tracking-widest font-semibold">Lucro / Prejuízo</p>
           <p className=${"text-lg font-black mt-1 tabular-nums " + corLP}>${fBRL(lpNow)}</p>
-          <p className=${"text-[11px] font-bold " + corLP}>${fPctAbs(lpPctNow)} sobre o investido</p>
+          <p className=${"text-[11px] font-bold " + corLP}>${fPct2(lpPctNow)} sobre o investido</p>
         </${Card}>
         <${Card} className="p-3.5">
           <p className="text-[11px] text-slate-400 uppercase tracking-widest font-semibold">Estimado Final</p>
@@ -21237,7 +21248,7 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
               <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wide">Lucro / Prejuízo</span>
               <span className="text-xs font-black tabular-nums" style=${{
    color: corCls
-  }}>${fBRL(clsLP)} · ${fPctAbs(clsLPPct)}</span>
+  }}>${fBRL(clsLP)} · ${fPct2(clsLPPct)}</span>
             </div>
             ${clsCusto > 0 && html`<div className="flex flex-col leading-tight flex-shrink-0">
               <span className="text-[9px] font-bold text-blue-400 uppercase tracking-wide">A Investir</span>
@@ -21256,13 +21267,17 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
   }}>${fBRL(clsCong)}</span>
             </div>`}
           </div>
-          ${somaLim > 0 && html`<div className="flex items-center gap-1.5 ml-3 flex-shrink-0" title=${dicaCls}>
-            <${BarraRisco} sinal=${avgSig} largura=${"64px"} marca=${mCls}/>
-            <span className="text-xs font-bold ml-1 tabular-nums" style=${{
-   color: csc.text
-  }}>${fPctAbs(avgSig)}</span>
+          ${somaLim > 0 && html`<div className="flex flex-col items-end leading-tight ml-3 flex-shrink-0" title=${dicaCls}>
+            ${null}
+            <span className="flex items-center gap-1.5">
+              <${BarraRisco} sinal=${avgSig} largura=${"64px"} marca=${mCls}/>
+              <span className="text-xs font-bold text-right tabular-nums" style=${{
+   color: csc.text,
+   minWidth: "52px"
+  }}>${fPct2(avgSig)}</span>
+            </span>
             <span className="text-[10px] tabular-nums whitespace-nowrap" title=${fech.ok ? "" : dicaFech}>
-              <span className="text-slate-400">${fPctAbs(somaPeso)} / </span><span className=${fech.ok ? "text-slate-400" : "text-red-600 font-bold"}>${fPctAbs(somaLim)}</span>
+              <span className="text-slate-400">${fPct2(somaPeso)} / </span><span className=${fech.ok ? "text-slate-400" : "text-red-600 font-bold"}>${fPct2(somaLim)}</span>
             </span>
           </div>`}
           <span className="ml-2 text-xs text-slate-400 flex-shrink-0">${isOpen ? "▼" : "▶"}</span>
@@ -21329,9 +21344,9 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
    const corLp = r.lp >= 0 ? "#059669" : "#dc2626";
    const corLpN = r.newLp >= 0 ? "#059669" : "#dc2626";
    const autoAj = !novo && (desc.d[a.id] || 0) > 1e-12;
-   const limTxt = fz ? +a.limRisco || 0 ? +((+a.limRisco || 0) * 100).toFixed(4) : "" : !autoAj && limDraft[a.id] !== undefined ? limDraft[a.id] : lim ? +(lim * 100).toFixed(4) : "";
+   const limTxt = fz ? +a.limRisco || 0 ? +((+a.limRisco || 0) * 100).toFixed(2) : "" : !autoAj && limDraft[a.id] !== undefined ? limDraft[a.id] : lim ? +(lim * 100).toFixed(2) : "";
    const alvoA = alvoRisco(lim, eCls);
-   const dicaLim = "Limite de risco: teto aceito para o ativo. " + (eCls > 0 ? "Com elasticidade de " + fElast(eCls) + "% em " + T.label + ", a posição pretendida é o limite ÷ (1 + " + fElast(eCls) + "%) — " : "Sem elasticidade (0%) em " + T.label + ", a posição pretendida é o próprio limite — ") + (lim ? fPctAbs(lim) + " de teto = " + fPctAbs(alvoA) + " de alvo." : "defina um valor.");
+   const dicaLim = "Limite de risco: teto aceito para o ativo. " + (eCls > 0 ? "Com elasticidade de " + fElast(eCls) + "% em " + T.label + ", a posição pretendida é o limite ÷ (1 + " + fElast(eCls) + "%) — " : "Sem elasticidade (0%) em " + T.label + ", a posição pretendida é o próprio limite — ") + (lim ? fPct2(lim) + " de teto = " + fPct2(alvoA) + " de alvo." : "defina um valor.");
    const pctCompra = vende ? calc.vendas > 0 ? r.venda / calc.vendas : 0 : calc.extra > 0 ? r.cost / calc.extra : 0;
    const pctCaixa = caixaNum > 0 ? r.cost / caixaNum : 0;
    return html`<tr key=${a.id} className=${"hover:bg-slate-50 " + (vende ? "bg-red-50" : hasSim ? "bg-blue-50/20" : "")} style=${fz ? {
@@ -21369,10 +21384,10 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
                   <td className="px-3 py-2.5 text-right text-sm tabular-nums">${novo ? traco : html`<${Fragment}>
                     <span className="font-bold" style=${{
     color: corLp
-   }}>${fPctAbs(r.lpPct)}</span>
+   }}>${fPct2(r.lpPct)}</span>
                     ${hasSim && html`<span className="block text-xs font-bold whitespace-nowrap" style=${{
     color: corLpN
-   }}>→ ${fPctAbs(r.newLpPct)}</span>`}</${Fragment}>`}
+   }}>→ ${fPct2(r.newLpPct)}</span>`}</${Fragment}>`}
                   </td>
                   <td className="px-2 py-2 bg-blue-50/30 text-right whitespace-nowrap">
                     ${!novo && html`<button type="button" disabled=${!+s.qty} onClick=${() => setV(a.id, "qty", simTrocaSinal(s.qty))}
@@ -21416,14 +21431,14 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
                     ${hasSim ? html`<span className=${"font-bold whitespace-nowrap " + corOp}>${vende ? "− " + fBRL(r.venda) : fBRL(r.cost)}</span>` : html`<span className="text-slate-200">—</span>`}
                   </td>
                   <td className="px-3 py-2.5 text-right text-xs tabular-nums">
-                    ${hasSim ? html`<span className=${"font-bold " + corOp}>${fPctAbs(pctCompra)}</span>` : html`<span className="text-slate-200">—</span>`}
-                    ${hasSim && !vende && caixaNum > 0 && html`<span className="block text-[10px] text-slate-400">${fPctAbs(pctCaixa)} do caixa</span>`}
+                    ${hasSim ? html`<span className=${"font-bold " + corOp}>${fPct2(pctCompra)}</span>` : html`<span className="text-slate-200">—</span>`}
+                    ${hasSim && !vende && caixaNum > 0 && html`<span className="block text-[10px] text-slate-400">${fPct2(pctCaixa)} do caixa</span>`}
                   </td>
-                  <td className="px-3 py-2.5 text-right text-xs text-slate-500 tabular-nums">${novo ? traco : fPctAbs(pNow)}${fz && html`<span className="block text-[10px] text-slate-400 whitespace-nowrap">da carteira</span>`}</td>
+                  <td className="px-3 py-2.5 text-right text-xs text-slate-500 tabular-nums">${novo ? traco : fPct2(pNow)}${fz && html`<span className="block text-[10px] text-slate-400 whitespace-nowrap">da carteira</span>`}</td>
                   <td className="px-3 py-2.5 text-right text-xs font-bold tabular-nums whitespace-nowrap" style=${{
     color: hasSim && !fz ? sc.text : "#94a3b8"
    }}>
-                    ${fPctAbs(pNew)}
+                    ${fPct2(pNew)}
                     ${hasSim && html`<span className="text-xs" style=${{
     color: pNew > pNow ? "#dc2626" : "#16a34a"
    }}> ${pNew > pNow ? "▲" : "▼"}</span>`}
@@ -21452,18 +21467,20 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
    }}/>
                     ${fz ? html`<span className="block text-[10px] font-bold mt-0.5 whitespace-nowrap" style=${{
     color: COR_QUAR
-   }} title="O limite volta quando o ativo sair da quarentena">❄️ guardado</span>` : html`<span className="block text-[10px] text-slate-400 mt-0.5">alvo ${fPctAbs(alvoA)}</span>`}
+   }} title="O limite volta quando o ativo sair da quarentena">❄️ guardado</span>` : html`<span className="block text-[10px] text-slate-400 mt-0.5 whitespace-nowrap tabular-nums">alvo ${fPct2(alvoA)}</span>`}
                     ${autoAj && html`<span className="block text-[10px] font-bold" style=${{
     color: COR_SIM_NOVO
    }} title="Desconto do ajuste automático de um ativo novo — desmarque a caixa no submenu para editar">ajuste automático</span>`}
-                    ${altA.lim && html`<span className="block text-[10px] font-bold text-amber-600" title="Limite gravado na carteira — o de cima é só simulação">carteira ${fPctAbs(+a.limRisco || 0)}</span>`}
+                    ${altA.lim && html`<span className="block text-[10px] font-bold text-amber-600" title="Limite gravado na carteira — o de cima é só simulação" style=${{
+    whiteSpace: "nowrap"
+   }}>carteira ${fPct2(+a.limRisco || 0)}</span>`}
                   </td>
                   <td className="px-3 py-2.5">
                     ${lim > 0 ? html`<div className="flex flex-col items-end gap-0.5">
                       <${BarraRisco} sinal=${sig} largura=${"56px"} marca=${mCls}/>
-                      <span className="text-xs font-bold" style=${{
+                      <span className="text-xs font-bold tabular-nums" style=${{
     color: sc.text
-   }}>${(sig * 100).toFixed(0)}%</span>
+   }}>${fPct2(sig)}</span>
                     </div>` : html`<span className="text-slate-200 text-xs">—</span>`}
                   </td>
                 </tr>`;
@@ -21490,19 +21507,23 @@ function SimulacaoPage({state: state, dispatch: dispatch}) {
           <span className="text-[10px] text-slate-400">${fechNota}</span>
           ${congT.length > 0 && html`<span className="text-[10px] font-bold" style=${{
   color: COR_QUAR
- }} title="Em quarentena: no patrimônio, mas fora do cálculo de pesos e limites">❄️ ${congT.length} em quarentena · ${fPctAbs(congNew + totNew > 0 ? congNew / (congNew + totNew) : 0)} da carteira</span>`}
-          ${congT.length > 0 && !fech.ok && fech.dif < 0 && html`<span className="text-[10px] font-bold text-red-600">${difPP.toFixed(1).replace(".", ",")} pp de limite livres para distribuir</span>`}
+ }} title="Em quarentena: no patrimônio, mas fora do cálculo de pesos e limites">❄️ ${congT.length} em quarentena · ${fPct2(congNew + totNew > 0 ? congNew / (congNew + totNew) : 0)} da carteira</span>`}
+          ${congT.length > 0 && !fech.ok && fech.dif < 0 && html`<span className="text-[10px] font-bold text-red-600">${difTxt} pp de limite livres para distribuir</span>`}
         </div>
         ${emSim && html`<div className="flex-1 flex justify-center min-w-0">
           <span className="text-[11px] font-bold rounded-lg px-3 py-1 border text-center leading-tight whitespace-nowrap text-amber-700 bg-amber-50 border-amber-300"
             title="Quantidades, preços, limites e ativos desta tela são simulação: Painel, Carteira e backup não mudam">⚠ Em simulação<span className="block text-[10px] font-semibold">nada aqui altera a carteira</span></span>
         </div>`}
         <div className="flex items-center gap-3 ml-auto flex-shrink-0">
-          <span className=${"text-[11px] font-bold rounded-full px-2.5 py-1 border whitespace-nowrap " + (fech.ok ? "text-emerald-700 bg-emerald-50 border-emerald-200" : "text-red-600 bg-red-50 border-red-200")}>${fechTxt}</span>
+          <span style=${emSim ? {
+  maxWidth: "118px",
+  textAlign: "center",
+  lineHeight: 1.25
+ } : null} className=${"text-[11px] font-bold px-2.5 py-1 border " + (emSim ? "rounded-lg " : "rounded-full whitespace-nowrap ") + (fech.ok ? "text-emerald-700 bg-emerald-50 border-emerald-200" : "text-red-600 bg-red-50 border-red-200")}>${fechTxt}</span>
           <div className="flex flex-col items-end leading-tight">
             <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wide">Peso / Limites</span>
             <span className="text-xs tabular-nums whitespace-nowrap">
-              <span className="font-black text-slate-700">${fPctAbs(pesoTot)}</span><span className="text-slate-400"> / </span><span className=${fech.ok ? "font-black text-slate-700" : "font-black text-red-600"}>${fPctAbs(fech.soma)}</span>
+              <span className="font-black text-slate-700">${fPct2(pesoTot)}</span><span className="text-slate-400"> / </span><span className=${fech.ok ? "font-black text-slate-700" : "font-black text-red-600"}>${fPct2(fech.soma)}</span>
             </span>
           </div>
           <span className="text-xs text-transparent select-none" aria-hidden="true">▶</span>
