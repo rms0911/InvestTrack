@@ -6270,7 +6270,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.15.1";
+const APP_VER = "v2.15.2";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -6544,21 +6544,21 @@ function SignalBar({peso: peso, limite: limite, marca: marca}) {
  const ratio = peso / limite;
  const c = sinalColor(ratio);
  return html`<div className="flex flex-col items-end gap-0.5">
-    <${BarraRisco} sinal=${ratio} largura=${"80px"} marca=${marca}/>
-    <span className="text-xs font-bold" style=${{
+    <${BarraRisco} sinal=${ratio} largura=${"88px"} marca=${marca}/>
+    <span className="text-xs font-bold whitespace-nowrap tabular-nums" style=${{
   color: c.text
- }}>${fPctAbs(peso)} / ${fPctAbs(limite)}</span>
+ }}>${fPct2(peso)} / ${fPct2(limite)}</span>
   </div>`;
 }
 
 const COR_QUAR = "#0369a1";
 
 function CelQuar({peso: peso, limite: limite}) {
- return html`<div className="flex flex-col items-end gap-0.5" title=${"Em quarentena: fora do cálculo de pesos e limites. Limite guardado: " + fPctAbs(+limite || 0) + ". Para tirar, use a Simulação."}>
+ return html`<div className="flex flex-col items-end gap-0.5" title=${"Em quarentena: fora do cálculo de pesos e limites. Limite guardado: " + fPct2(limite) + ". Para tirar, use a Simulação."}>
     <span className="text-[10px] font-bold rounded-full px-1.5 py-0.5 whitespace-nowrap bg-sky-50" style=${{
   color: COR_QUAR
  }}>❄️ quarentena</span>
-    <span className="text-[10px] text-slate-400 whitespace-nowrap">${fPctAbs(peso)} da carteira</span>
+    <span className="text-[10px] text-slate-400 whitespace-nowrap tabular-nums">${fPct2(peso)} da carteira</span>
   </div>`;
 }
 
@@ -19787,15 +19787,15 @@ function ReportsPage({state: state}) {
         ${alerts.map(a => {
   const c = sinalColor(a.ratio);
   return html`<span key=${a.id}
-          title=${a.ticker + ": " + fPctAbs(a.peso) + " de um limite de " + fPctAbs(a.limRisco)}
+          title=${a.ticker + ": " + fPct2(a.peso) + " de um limite de " + fPct2(a.limRisco)}
           className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] whitespace-nowrap"
           style=${{
    background: c.bg,
    color: c.text
   }}>
           <b>${a.ticker}</b>
-          <span>${fPctAbs(a.peso)}/${fPctAbs(a.limRisco)}</span>
-          <b>${(a.ratio * 100).toFixed(0)}%</b>
+          <span>${fPct2(a.peso)} / ${fPct2(a.limRisco)}</span>
+          <b>${fPct2(a.ratio)}</b>
         </span>`;
  })}
       </div>
@@ -19974,7 +19974,7 @@ function ReportsPage({state: state}) {
               <td className="px-4 py-3 text-right text-sm font-semibold text-slate-800">${fBRL(x.cur)}</td>
               <td className=${`px-4 py-3 text-right text-sm font-bold ${x.res >= 0 ? "text-emerald-600" : "text-red-500"}`}>${x.res >= 0 ? "+" : ""}${fBRL(x.res)}</td>
               <td className=${`px-4 py-3 text-right text-sm font-bold ${x.pct >= 0 ? "text-emerald-600" : "text-red-500"}`}>${fPct(x.pct)}</td>
-              <td className="px-4 py-3 text-right text-sm text-slate-500">${gCur > 0 ? (x.cur / gCur * 100).toFixed(1) + "%" : "—"}</td>
+              <td className="px-4 py-3 text-right text-sm text-slate-500">${gCur > 0 ? fPct2(x.cur / gCur) : "—"}</td>
             </tr>`)}
           </tbody>
           <tfoot className="border-t-2 border-slate-100 bg-slate-50">
@@ -19985,7 +19985,7 @@ function ReportsPage({state: state}) {
               <td className="px-4 py-3 text-right text-sm font-bold text-slate-800">${fBRL(gCur)}</td>
               <td className=${`px-4 py-3 text-right font-black text-base ${gCur >= gInv ? "text-emerald-600" : "text-red-500"}`}>${gCur >= gInv ? "+" : ""}${fBRL(gCur - gInv)}</td>
               <td className=${`px-4 py-3 text-right font-black text-base ${gCur >= gInv ? "text-emerald-600" : "text-red-500"}`}>${fPct(gInv ? (gCur - gInv) / gInv * 100 : 0)}</td>
-              <td className="px-4 py-3 text-right text-sm font-bold text-slate-600">100%</td>
+              <td className="px-4 py-3 text-right text-sm font-bold text-slate-600">100,00%</td>
             </tr>
           </tfoot>
         </table>
