@@ -4909,9 +4909,9 @@ const fEUR = v => new Intl.NumberFormat("de-DE", {
 
 const fCur = (v, c) => c === "USD" ? fUSD(v) : c === "EUR" ? fEUR(v) : fBRL(v);
 
-const fPct = v => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+const fPct = v => `${v >= 0 ? "+" : ""}${v.toFixed(2).replace(".", ",")}%`;
 
-const fPctAbs = v => `${(v * 100).toFixed(1)}%`;
+const fPctAbs = v => `${(v * 100).toFixed(1).replace(".", ",")}%`;
 
 const fPct2 = v => {
  const t = ((+v || 0) * 100).toFixed(2);
@@ -6270,7 +6270,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.15.2";
+const APP_VER = "v2.15.3";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
