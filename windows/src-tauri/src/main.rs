@@ -460,7 +460,8 @@ async fn rede_get(url: String) -> R {
 // `version` que o robô passa ao `tauri build` (o arquivo windows/VERSAO). Só lê.
 #[tauri::command]
 fn info_versao(app: AppHandle) -> R {
-    Ok(json!({ "versao": app.package_info().version.to_string() }))
+    // "loja": rodando do pacote da Microsoft Store (o robô confere que o pacote é o que ele testa).
+    Ok(json!({ "versao": app.package_info().version.to_string(), "loja": sistema::empacotado() }))
 }
 
 #[tauri::command]
