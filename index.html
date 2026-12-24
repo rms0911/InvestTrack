@@ -6586,7 +6586,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.16.0";
+const APP_VER = "v2.16.1";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -7347,7 +7347,10 @@ const ordPgtoDesc = (a, b) => {
  return y.localeCompare(x);
 };
 
-const anoDaData = d => +String(d || "").slice(0, 4) || 0;
+const anoDaData = d => {
+ const m = /^(\d{5,})-/.exec(String(d || ""));
+ return m ? +m[1] : +String(d || "").slice(0, 4) || 0;
+};
 
 function filtroListaProv(de, ate) {
  return p => naoRealizado(p) || semDataPgto(p) || (!de || (p.dataPgto || "") >= de) && (!ate || (p.dataPgto || "") <= ate);
@@ -7494,19 +7497,46 @@ function condProblemas(p, cls, hoje, lista, editId) {
 
 const PV_ANO_MIN = 1990, PV_ANOS_A_FRENTE = 5;
 
+const VIG_ANO_MIN = 1900, VENC_ANOS_A_FRENTE = 60;
+
+function dataAnoErro(v, rot, hoje, min, frente) {
+ if (!v) return "";
+ const de = min || PV_ANO_MIN, ate = anoDaData(hoje) + (frente || PV_ANOS_A_FRENTE), y = anoDaData(v);
+ return y >= de && y <= ate ? "" : rot + " com o ano " + String(v).split("-")[0] + ": aceito de " + de + " até " + ate + ". Confira o ano digitado.";
+}
+
+function barraAno(pares, min, frente) {
+ const e = pares.map(([v, rot]) => dataAnoErro(v, rot, hojeISO(), min, frente)).filter(Boolean);
+ if (e.length) window.alert(e.map(t => "⚠️ " + t).join("\n\n") + "\n\nNão é possível gravar assim.");
+ return e.length > 0;
+}
+
 function pvAnoProblemas(p, hoje) {
- const lim = anoDaData(hoje) + PV_ANOS_A_FRENTE, out = [];
+ const out = [];
  [ [ "dataCom", "Data Com" ], [ "dataPgto", "Data de pagamento" ] ].forEach(([k, rot]) => {
-  const v = (p || {})[k];
-  if (!v) return;
-  const y = anoDaData(v);
-  if (!(y >= PV_ANO_MIN && y <= lim)) out.push({
+  const t = dataAnoErro((p || {})[k], rot, hoje);
+  if (t) out.push({
    k: "ano" + k,
    bloqueia: true,
-   t: rot + " com o ano " + String(v).slice(0, 4) + ": aceito de " + PV_ANO_MIN + " até " + lim + ". Confira o ano digitado."
+   t: t
   });
  });
  return out;
+}
+
+function vendaDescoberta(asset, state, data, qty, editId) {
+ if (!asset || !data) return null;
+ const tk = asset.ticker, evs = (((state || {}).events || {})[tk] || []).filter(e => e.id !== editId);
+ const tem = +posEmData(asset, {
+  ...state,
+  events: {
+   ...(state || {}).events || {},
+   [tk]: evs
+  }
+ }, data).qty || 0;
+ return (+qty || 0) > tem + 5e-9 ? {
+  tem: Math.max(0, tem)
+ } : null;
 }
 
 function pvPosProblemas(p, asset, state, hoje) {
@@ -9610,6 +9640,7 @@ function EtfAliqCard({at: at, dispatch: dispatch, travado: travado, primeira: pr
    alert("Informe a data em que a alíquota mudou (hoje ou antes).");
    return;
   }
+  if (barraAno([ [ f.de, "Data da mudança" ] ])) return;
   if (primeira && f.de <= primeira) {
    alert("Antes da primeira compra não há o que dividir: corrija a alíquota do início.");
    return;
@@ -9666,7 +9697,7 @@ function EtfAliqCard({at: at, dispatch: dispatch, travado: travado, primeira: pr
       ${travado || !l.length ? null : html`<div className="border-t border-slate-200 pt-2">
         <p className="text-[10px] font-bold text-slate-500 mb-1">A alíquota do fundo mudou?</p>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
-          <div><label className=${L}>A partir de</label><input type="date" className=${I} value=${f.de} onInput=${e => setF({
+          <div><label className=${L}>A partir de</label><input type="date" max="9999-12-31" className=${I} value=${f.de} onInput=${e => setF({
   ...f,
   de: e.target.value
  })}/></div>
@@ -10233,6 +10264,10 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
   setEditEv(null);
  };
  const confirmaCompraQuar = compra => !(compra && emQuar(ativoVivo)) || window.confirm(tk + " está em quarentena.\n\nA compra entra no patrimônio, mas o ativo continua fora do cálculo de pesos e limites. Para tirá-lo da quarentena, use a Simulação.\n\nLançar assim mesmo?");
+ const confirmaVenda = q => {
+  const d = evForm.tipo === "V" ? vendaDescoberta(ativoVivo, state, evForm.data, q, editEv) : null;
+  return !d || window.confirm("⚠️ Em " + fDate(evForm.data) + " a carteira tinha " + fQtyVar(d.tem) + " de " + tk + ", e a venda é de " + fQtyVar(+q || 0) + ".\n\nConfira a data e a quantidade, ou lance antes a compra que falta.\n\nGravar assim mesmo?");
+ };
  const addEvento = () => {
   if (travado) {
    alert("Ativo liquidado em modo somente-leitura. Use o cadeado 🔒 para habilitar a edição.");
@@ -10242,6 +10277,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    alert("Informe a data da operação.");
    return;
   }
+  if (barraAno([ [ evForm.data, "Data" ], [ evForm.dataLiq, "Data do crédito" ] ])) return;
   if (evSoc && evRazF > 0) {
    if (!evSocCalc) {
     alert("Informe a data do evento societário.");
@@ -10310,6 +10346,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     alert("Valores não podem ser negativos.");
     return;
    }
+   if (!confirmaVenda(evForm.qty)) return;
    const ehV = evForm.tipo === "V";
    const payloadEtf = {
     tipo: evForm.tipo,
@@ -10363,6 +10400,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     alert("A taxa de rede não pode ser maior que a quantidade comprada.");
     return;
    }
+   if (!confirmaVenda(evQtdLiqCr)) return;
    const payloadCr = {
     tipo: evForm.tipo,
     data: evForm.data,
@@ -10403,6 +10441,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    alert("Valores não podem ser negativos/inválidos.");
    return;
   }
+  if (!confirmaVenda(evForm.qty)) return;
   const payload = evRest ? {
    ...evForm,
    qty: evRestQtd,
@@ -10596,6 +10635,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    alert("Informe o direito (ex.: " + tk.slice(0, 4) + "13).");
    return;
   }
+  if (barraAno([ [ subForm.dataSubsc, "Data de subscrição" ], [ subForm.dataPgto, "Data de pagamento" ], [ subForm.dataCotiz, "Data de cotização" ] ])) return;
   const payload = {
    ticker: tk,
    direito: (subForm.direito || "").trim().toUpperCase(),
@@ -10652,6 +10692,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    alert("Valor/Un. não pode ser negativo.");
    return;
   }
+  if (barraAno([ [ spForm.dataPgto, "Data de pagamento" ] ])) return;
   const payload = {
    tipo: "REND",
    dataCom: "",
@@ -10851,7 +10892,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  })}>
           ${TIPO_OP_SEL.map(([k, lb]) => html`<option key=${k} value=${k}>${lb}</option>`)}
         </select></div>
-      <div className="col-span-3"><label className=${LBL}>Data</label><input type="date" className=${INP} value=${evForm.data} onInput=${e => setEvForm({
+      <div className="col-span-3"><label className=${LBL}>Data</label><input type="date" max="9999-12-31" className=${INP} value=${evForm.data} onInput=${e => setEvForm({
   ...evForm,
   data: e.target.value
  })}/></div>
@@ -10891,7 +10932,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  })}>
           ${TIPO_OP_SEL.map(([k, lb]) => html`<option key=${k} value=${k}>${lb}</option>`)}
         </select></div>
-      <div className="col-span-3"><label className=${LBL}>Data</label><input type="date" className=${INP} value=${evForm.data} onInput=${e => setEvForm({
+      <div className="col-span-3"><label className=${LBL}>Data</label><input type="date" max="9999-12-31" className=${INP} value=${evForm.data} onInput=${e => setEvForm({
   ...evForm,
   data: e.target.value
  })}/></div>
@@ -10929,7 +10970,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  })}>
           ${TIPO_OP_SEL.map(([k, lb]) => html`<option key=${k} value=${k}>${lb}</option>`)}
         </select></div>
-      <div className="col-span-3"><label className=${LBL}>Data</label><input type="date" className=${INP} value=${evForm.data} onInput=${e => setEvForm({
+      <div className="col-span-3"><label className=${LBL}>Data</label><input type="date" max="9999-12-31" className=${INP} value=${evForm.data} onInput=${e => setEvForm({
   ...evForm,
   data: e.target.value
  })}/></div>
@@ -10963,7 +11004,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  })}>
           ${TIPO_OP_SEL.map(([k, lb]) => html`<option key=${k} value=${k}>${lb}</option>`)}
         </select></div>
-      <div className="col-span-3"><label className=${LBL}>Data</label><input type="date" className=${INP} value=${evForm.data} onInput=${e => setEvForm({
+      <div className="col-span-3"><label className=${LBL}>Data</label><input type="date" max="9999-12-31" className=${INP} value=${evForm.data} onInput=${e => setEvForm({
   ...evForm,
   data: e.target.value
  })}/></div>
@@ -10996,7 +11037,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
   tax: e.target.value
  })}/></div>
       <div className="col-span-3"><label className=${LBL}>${evRest ? "Restituição" : evLeil ? "Valor recebido" : evSoc ? "Sem valor envolvido" : "Custo Final"}</label><input className=${INPRO} value=${evRest ? "−" + fNum2(evCustoFinal) : fNum2(evCustoFinal)} disabled/></div>
-      ${evLeil ? html`<div className="col-span-3"><label className=${LBL}>Data do crédito</label><input type="date" className=${INP} value=${evForm.dataLiq} onInput=${e => setEvForm({
+      ${evLeil ? html`<div className="col-span-3"><label className=${LBL}>Data do crédito</label><input type="date" max="9999-12-31" className=${INP} value=${evForm.dataLiq} onInput=${e => setEvForm({
   ...evForm,
   dataLiq: e.target.value
  })}/></div>` : null}
@@ -11288,6 +11329,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  };
  const salvaDividendo = () => {
   if (bloqueado()) return;
+  if (barraAno([ [ divForm.data, "Data de pagamento" ] ])) return;
   if (divForm.brutoUS !== "" && +divForm.brutoUS < 0) {
    alert("Rendimento Bruto US$ não pode ser negativo.");
    return;
@@ -11359,7 +11401,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     <div className=${"bg-slate-50 rounded-xl p-3 mb-3" + (travado ? " pointer-events-none opacity-50" : "")}>
       <p className="text-[11px] font-bold text-slate-500 mb-2">${editPv ? "✏️ Editando dividendo" : "+ Novo dividendo"}</p>
       <div className="grid grid-cols-12 gap-2 items-end">
-        <div className=${div14754 ? "col-span-2" : "col-span-3"}><label className=${LBL}>Data Pgto</label><input type="date" className=${INP} value=${divForm.data} onInput=${e => setDivForm({
+        <div className=${div14754 ? "col-span-2" : "col-span-3"}><label className=${LBL}>Data Pgto</label><input type="date" max="9999-12-31" className=${INP} value=${divForm.data} onInput=${e => setDivForm({
   ...divForm,
   data: e.target.value
  })}/></div>
@@ -11401,9 +11443,9 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     </div>
     <div className="flex items-center gap-2 mb-2">
       <span className="text-[10px] font-bold text-slate-400 uppercase">Período:</span>
-      <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvDe} onInput=${e => setFPvDe(e.target.value)}/>
+      <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvDe} onInput=${e => setFPvDe(e.target.value)}/>
       <span className="text-[10px] text-slate-400">até</span>
-      <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvAte} onInput=${e => setFPvAte(e.target.value)}/>
+      <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvAte} onInput=${e => setFPvAte(e.target.value)}/>
       <span className="text-[10px] text-slate-400">${divLista.length} dividendo(s)</span>
     </div>
     <div className="overflow-x-auto border border-slate-100 rounded-xl" style=${{
@@ -11481,6 +11523,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    alert("Informe a data do crédito.");
    return;
   }
+  if (barraAno([ [ alForm.data, "Data do crédito" ] ])) return;
   if (!alForm.valor || +alForm.valor <= 0) {
    alert("Valor deve ser maior que zero.");
    return;
@@ -11533,7 +11576,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     <div className="bg-slate-50 rounded-xl p-3 mb-3">
       <p className="text-[11px] font-bold text-slate-500 mb-2">${editPv ? "✏️ Editando crédito" : "+ Novo crédito de aluguel"}</p>
       <div className="grid grid-cols-12 gap-2 items-end">
-        <div className="col-span-3"><label className=${LBL}>Data</label><input type="date" className=${INP} value=${alForm.data} onInput=${e => setAlForm({
+        <div className="col-span-3"><label className=${LBL}>Data</label><input type="date" max="9999-12-31" className=${INP} value=${alForm.data} onInput=${e => setAlForm({
   ...alForm,
   data: e.target.value
  })}/></div>
@@ -11555,9 +11598,9 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     </div>
     <div className="flex items-center gap-2 mb-2">
       <span className="text-[10px] font-bold text-slate-400 uppercase">Período:</span>
-      <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvDe} onInput=${e => setFPvDe(e.target.value)}/>
+      <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvDe} onInput=${e => setFPvDe(e.target.value)}/>
       <span className="text-[10px] text-slate-400">até</span>
-      <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvAte} onInput=${e => setFPvAte(e.target.value)}/>
+      <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvAte} onInput=${e => setFPvAte(e.target.value)}/>
       <span className="text-[10px] text-slate-400">${alLista.length} crédito(s)</span>
     </div>
     <div className="overflow-x-auto border border-slate-100 rounded-xl" style=${{
@@ -11598,9 +11641,9 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  const filtroIrpf = isCripto || isRF ? null : html`<div className="flex items-center gap-2 flex-wrap">
     <span className="text-[10px] font-bold text-slate-400 uppercase">Filtrar:</span>
     <span className="text-[10px] text-slate-400">de</span>
-    <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fIrpfDe} onInput=${e => setFIrpfDe(e.target.value)}/>
+    <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fIrpfDe} onInput=${e => setFIrpfDe(e.target.value)}/>
     <span className="text-[10px] text-slate-400">até</span>
-    <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fIrpfAte} onInput=${e => setFIrpfAte(e.target.value)}/>
+    <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fIrpfAte} onInput=${e => setFIrpfAte(e.target.value)}/>
     ${fIrpfDe || fIrpfAte ? html`<button onClick=${() => {
   setFIrpfDe("");
   setFIrpfAte("");
@@ -12147,7 +12190,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     </div>
     <div>
       <label className=${LBL}>Data *</label>
-      <input type="date" className=${INP} value=${rfForm.data} onInput=${e => setRfForm({
+      <input type="date" max="9999-12-31" className=${INP} value=${rfForm.data} onInput=${e => setRfForm({
   ...rfForm,
   data: e.target.value
  })}/>
@@ -12417,7 +12460,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  })}>
         <option value="A">Compra</option><option value="R">Venda</option></select></div>
     <div><label className=${LBL}>Data *</label>
-      <input type="date" className=${INP} value=${rfForm.data} onInput=${e => setRfForm({
+      <input type="date" max="9999-12-31" className=${INP} value=${rfForm.data} onInput=${e => setRfForm({
   ...rfForm,
   data: e.target.value
  })}/></div>
@@ -12585,9 +12628,9 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
           ${TIPO_OP_SEL.map(([k, lb]) => html`<option key=${k} value=${k}>${lb}</option>`)}
         </select>
         <span className="text-[10px] text-slate-400">de</span>
-        <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fOpDe} onInput=${e => setFOpDe(e.target.value)}/>
+        <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fOpDe} onInput=${e => setFOpDe(e.target.value)}/>
         <span className="text-[10px] text-slate-400">até</span>
-        <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fOpAte} onInput=${e => setFOpAte(e.target.value)}/>
+        <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fOpAte} onInput=${e => setFOpAte(e.target.value)}/>
         ${fOpDe || fOpAte ? html`<button onClick=${() => {
   setFOpDe("");
   setFOpAte("");
@@ -12623,11 +12666,11 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  }}>
               ${pvTiposForm.map(k => html`<option key=${k} value=${k}>${TIPO_PV[k] || k}</option>`)}
             </select></div>
-          <div className="col-span-3"><label className=${LBL}>Data Com</label><input type="date" className=${INP} value=${pvForm.dataCom} onInput=${e => setPvForm(pvComAuto({
+          <div className="col-span-3"><label className=${LBL}>Data Com</label><input type="date" max="9999-12-31" className=${INP} value=${pvForm.dataCom} onInput=${e => setPvForm(pvComAuto({
   ...pvForm,
   dataCom: e.target.value
  }))}/></div>
-          <div className="col-span-3"><label className=${LBL}>Data Pgto</label><input type="date" className=${INP} value=${pvForm.dataPgto} onInput=${e => setPvForm(pvAuto({
+          <div className="col-span-3"><label className=${LBL}>Data Pgto</label><input type="date" max="9999-12-31" className=${INP} value=${pvForm.dataPgto} onInput=${e => setPvForm(pvAuto({
   ...pvForm,
   dataPgto: e.target.value
  }))}/></div>
@@ -12664,9 +12707,9 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
           ${CONDS_FILTRO.map(c => html`<option key=${c} value=${c}>${c}</option>`)}
         </select>
         <span className="text-[10px] text-slate-400">de</span>
-        <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvDe} onInput=${e => setFPvDe(e.target.value)}/>
+        <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvDe} onInput=${e => setFPvDe(e.target.value)}/>
         <span className="text-[10px] text-slate-400">até</span>
-        <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvAte} onInput=${e => setFPvAte(e.target.value)}/>
+        <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fPvAte} onInput=${e => setFPvAte(e.target.value)}/>
         ${fPvDe || fPvAte ? html`<button onClick=${() => {
   setFPvDe("");
   setFPvAte("");
@@ -12744,15 +12787,15 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
   ...subForm,
   direito: e.target.value
  })}/></div>
-          <div className="col-span-3"><label className=${LBL}>Data subscrição</label><input type="date" className=${INP} value=${subForm.dataSubsc} onInput=${e => setSubForm({
+          <div className="col-span-3"><label className=${LBL}>Data subscrição</label><input type="date" max="9999-12-31" className=${INP} value=${subForm.dataSubsc} onInput=${e => setSubForm({
   ...subForm,
   dataSubsc: e.target.value
  })}/></div>
-          <div className="col-span-3"><label className=${LBL}>Data pagto</label><input type="date" className=${INP} value=${subForm.dataPgto} onInput=${e => setSubForm({
+          <div className="col-span-3"><label className=${LBL}>Data pagto</label><input type="date" max="9999-12-31" className=${INP} value=${subForm.dataPgto} onInput=${e => setSubForm({
   ...subForm,
   dataPgto: e.target.value
  })}/></div>
-          <div className="col-span-3"><label className=${LBL}>Data cotização</label><input type="date" className=${INP} value=${subForm.dataCotiz} onInput=${e => setSubForm({
+          <div className="col-span-3"><label className=${LBL}>Data cotização</label><input type="date" max="9999-12-31" className=${INP} value=${subForm.dataCotiz} onInput=${e => setSubForm({
   ...subForm,
   dataCotiz: e.target.value
  })}/></div>
@@ -12771,9 +12814,9 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
       <div className="flex items-center gap-2 mb-2 flex-wrap">
         <span className="text-[10px] font-bold text-slate-400 uppercase">Filtrar (direito):</span>
         <span className="text-[10px] text-slate-400">de</span>
-        <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fSubDe} onInput=${e => setFSubDe(e.target.value)}/>
+        <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fSubDe} onInput=${e => setFSubDe(e.target.value)}/>
         <span className="text-[10px] text-slate-400">até</span>
-        <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fSubAte} onInput=${e => setFSubAte(e.target.value)}/>
+        <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fSubAte} onInput=${e => setFSubAte(e.target.value)}/>
         ${fSubDe || fSubAte ? html`<button onClick=${() => {
   setFSubDe("");
   setFSubAte("");
@@ -12825,7 +12868,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
   ...spForm,
   subTicker: e.target.value
  })}/></div>
-          <div className="col-span-3"><label className=${LBL}>Data pagto</label><input type="date" className=${INP} value=${spForm.dataPgto} onInput=${e => setSpForm({
+          <div className="col-span-3"><label className=${LBL}>Data pagto</label><input type="date" max="9999-12-31" className=${INP} value=${spForm.dataPgto} onInput=${e => setSpForm({
   ...spForm,
   dataPgto: e.target.value
  })}/></div>
@@ -12851,9 +12894,9 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
       <div className="flex items-center gap-2 mb-2 flex-wrap">
         <span className="text-[10px] font-bold text-slate-400 uppercase">Filtrar (rendimento):</span>
         <span className="text-[10px] text-slate-400">de</span>
-        <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fSpDe} onInput=${e => setFSpDe(e.target.value)}/>
+        <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fSpDe} onInput=${e => setFSpDe(e.target.value)}/>
         <span className="text-[10px] text-slate-400">até</span>
-        <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fSpAte} onInput=${e => setFSpAte(e.target.value)}/>
+        <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white" value=${fSpAte} onInput=${e => setFSpAte(e.target.value)}/>
         ${fSpDe || fSpAte ? html`<button onClick=${() => {
   setFSpDe("");
   setFSpAte("");
@@ -13427,7 +13470,7 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
         ${campoTaxa}
         <div>
           <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Vencimento</label>
-          <input type="date" className=${I} value=${f.rfVenc} onInput=${e => s("rfVenc", e.target.value)}/>
+          <input type="date" max="9999-12-31" className=${I} value=${f.rfVenc} onInput=${e => s("rfVenc", e.target.value)}/>
         </div>
       </div>
       ${(() => {
@@ -13488,7 +13531,7 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
       </div>
       <div>
         <label className=${LBLRF}>Data da aplicação *</label>
-        <input type="date" className=${I} value=${f.data} onInput=${e => s("data", e.target.value)}/>
+        <input type="date" max="9999-12-31" className=${I} value=${f.data} onInput=${e => s("data", e.target.value)}/>
       </div>
     </div>`;
  const gridNovoRFBanco = html`<div className="grid grid-cols-2 gap-3">
@@ -13498,7 +13541,7 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
       </div>
       <div>
         <label className=${LBLRF}>Data da aplicação *</label>
-        <input type="date" className=${I} value=${f.data} onInput=${e => s("data", e.target.value)}/>
+        <input type="date" max="9999-12-31" className=${I} value=${f.data} onInput=${e => s("data", e.target.value)}/>
       </div>
     </div>`;
  const valETF = r2Excel((+f.qty || 0) * (+f.pu || 0) + (+f.custos || 0));
@@ -13510,7 +13553,7 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
       ${cpETF("Custos R$", "custos", "corretagem e taxas")}
       <div><label className=${LBLRF}>Custo total</label><input className=${I + " bg-slate-100 text-slate-500"} value=${fNum2(valETF)} disabled/></div>
       <div><label className=${LBLRF}>Data da compra *</label>
-        <input type="date" className=${I} value=${f.data} onInput=${e => s("data", e.target.value)}/></div>
+        <input type="date" max="9999-12-31" className=${I} value=${f.data} onInput=${e => s("data", e.target.value)}/></div>
     </div>`;
  const gridNovoRF = ehEtfF ? gridNovoETF : ehTD ? gridNovoRFTD : gridNovoRFBanco;
  const pmDeriv = !isNew && !!(init && init._derivado);
@@ -13529,7 +13572,7 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
       </div>
       <div>
         <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Data ${COM_OPS[f.type] ? "*" : ""}</label>
-        <input type="date" className=${I} value=${f.data} onInput=${e => s("data", e.target.value)}/>
+        <input type="date" max="9999-12-31" className=${I} value=${f.data} onInput=${e => s("data", e.target.value)}/>
       </div>
     </div>`;
  const gridNovo = isRF ? gridNovoRF : gridNovoPadrao;
@@ -13556,6 +13599,8 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
    alert("Informe o nome do ativo.");
    return;
   }
+  if (isNew && barraAno([ [ f.data, isRF ? "Data da aplicação" : "Data da compra" ] ])) return;
+  if (isRF && !ehEtfF && barraAno([ [ f.rfVenc, "Vencimento" ] ], 0, VENC_ANOS_A_FRENTE)) return;
   const lim = temLimite ? f.limRisco === "" ? 0 : +f.limRisco : 0;
   if (lim < 0 || lim > 100) {
    alert("Limite de risco deve estar entre 0 e 100 (%).");
@@ -18547,6 +18592,26 @@ function IRClasseRF({state: state, ano: ano, aberta: aberta, onToggle: onToggle}
   </${Card}>`;
 }
 
+function CampoDataIR({d: d, rot: rot, onData: onData, cls: cls}) {
+ const [t, setT] = useState(null);
+ const muda = x => {
+  if (dataAnoErro(x, rot, hojeISO())) setT(x); else {
+   setT(null);
+   onData(x);
+  }
+ };
+ const sai = () => {
+  if (t !== null) {
+   barraAno([ [ t, rot ] ]);
+   setT(null);
+  }
+ };
+ return html`<input type="date" max="9999-12-31" value=${t === null ? d : t} style=${{
+  minWidth: "124px"
+ }}
+    onInput=${e => muda(e.target.value)} onBlur=${sai} className=${cls}/>`;
+}
+
 function IRClasse({c: c, ano: ano, aberta: aberta, onToggle: onToggle, mes: mes, setMes: setMes, onPrej: onPrej, onPrejAuto: onPrejAuto, onDelVir: onDelVir, onDelOp: onDelOp, onEdit: onEdit, onLimpar: onLimpar, onDT: onDT, onTravar: onTravar, travada: travada, state: state}) {
  const cor = c.at.color || "#94a3b8";
  const l = c.linhas[mes] || {
@@ -18614,11 +18679,9 @@ function IRClasse({c: c, ano: ano, aberta: aberta, onToggle: onToggle, mes: mes,
   const d = v[campo];
   if (travada || travar && v.fonte === "op") return html`<span className=${"text-sm whitespace-nowrap " + (manual ? "text-amber-700 font-semibold" : "text-slate-500")}>
       ${d ? new Date(d + "T12:00:00").toLocaleDateString("pt-BR") : "—"}</span>`;
-  return html`<input type="date" value=${d || ""} style=${{
-   minWidth: "124px"
-  }}
-      onInput=${e => onEdit(v.id, campo, e.target.value)}
-      className=${"bg-transparent text-sm px-1 py-0.5 rounded border outline-none text-right " + (manual ? "border-amber-300 bg-amber-50 text-amber-800 font-semibold" : "border-transparent hover:border-slate-200 focus:border-blue-300")}/>`;
+  return html`<${CampoDataIR} d=${d || ""} rot=${campo === "data" ? "Data da venda" : "Data da compra"}
+      onData=${x => onEdit(v.id, campo, x)}
+      cls=${"bg-transparent text-sm px-1 py-0.5 rounded border outline-none text-right " + (manual ? "border-amber-300 bg-amber-50 text-amber-800 font-semibold" : "border-transparent hover:border-slate-200 focus:border-blue-300")}/>`;
  };
  const celTicker = v => {
   if (v.fonte !== "ir" || travada) return html`<span className="text-sm font-black text-slate-800">${v.ticker}</span>`;
@@ -20709,14 +20772,14 @@ function ReportsPage({state: state}) {
   minWidth: "140px"
  }}>
             <label className=${RLBL}>De</label>
-            <input type="date" className=${RSEL} value=${extDe} onInput=${e => setExtDe(e.target.value)}/>
+            <input type="date" max="9999-12-31" className=${RSEL} value=${extDe} onInput=${e => setExtDe(e.target.value)}/>
           </div>
           <div className="flex flex-col" style=${{
   flex: "0 1 150px",
   minWidth: "140px"
  }}>
             <label className=${RLBL}>Até</label>
-            <input type="date" className=${RSEL} value=${extAte} onInput=${e => setExtAte(e.target.value)}/>
+            <input type="date" max="9999-12-31" className=${RSEL} value=${extAte} onInput=${e => setExtAte(e.target.value)}/>
           </div>
           <button type="button" onClick=${geraExtrato} disabled=${extBusy || extDtRuim || !extAlvos.length}
             className=${"px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap " + (extBusy || extDtRuim || !extAlvos.length ? "bg-slate-200 text-slate-400" : "bg-blue-600 text-white hover:bg-blue-700")}>
@@ -23023,6 +23086,7 @@ function VigenciaBox({titulo: titulo, icone: icone, cor: cor, descricao: descric
    window.alert("Informe a data a partir da qual as novas alíquotas passam a valer.");
    return;
   }
+  if (barraAno([ [ de, "Vigência" ] ], VIG_ANO_MIN)) return;
   const num = {};
   cps.forEach(c => {
    num[c.k] = gravaCampo(c, vals[c.k]);
@@ -23135,7 +23199,7 @@ function VigenciaBox({titulo: titulo, icone: icone, cor: cor, descricao: descric
       ${soltos.map(campoBox)}
       <div className=${caixa} style=${larg}>
         <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wide mb-1">Válido a partir de</label>
-        <input type="date" className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-300"
+        <input type="date" max="9999-12-31" className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-300"
           value=${de} onInput=${e => setDe(e.target.value)}/>
       </div>
       <button onClick=${salvar}
@@ -23338,6 +23402,7 @@ function DataCfgBox({cfg: cfg, onSalvar: onSalvar, aberto: aberto, onToggle: onT
  const invalido = modo === "fixo" && (!de || !ate || de > ate);
  const salvar = () => {
   if (invalido) return;
+  if (modo === "fixo" && barraAno([ [ de, "Data inicial" ], [ ate, "Data final" ] ])) return;
   onSalvar(modo === "fixo" ? {
    modo: "fixo",
    de: de,
@@ -23381,10 +23446,10 @@ function DataCfgBox({cfg: cfg, onSalvar: onSalvar, aberto: aberto, onToggle: onT
       </div>
       ${modo === "fixo" && html`<div className="flex items-center gap-2 flex-wrap">
         <span className="text-xs text-slate-400">De</span>
-        <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
+        <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
           value=${de} onInput=${e => setDe(e.target.value)}/>
         <span className="text-xs text-slate-400">até</span>
-        <input type="date" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
+        <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
           value=${ate} onInput=${e => setAte(e.target.value)}/>
       </div>`}
       ${invalido && html`<p className="text-[11px] font-bold text-red-500">Preencha as duas datas, com a inicial antes da final.</p>`}
@@ -23452,6 +23517,7 @@ function ProvBrBox({faixas: faixas, onSalvar: onSalvar, onExcluir: onExcluir, ab
    window.alert("Informe a data a partir da qual a tabela passa a valer.");
    return;
   }
+  if (barraAno([ [ de, "Vigência" ] ], VIG_ANO_MIN)) return;
   const p = {};
   PROV_TIPOS.forEach(([k]) => {
    const fx = tab[k].map(l => {
@@ -23540,7 +23606,7 @@ function ProvBrBox({faixas: faixas, onSalvar: onSalvar, onExcluir: onExcluir, ab
         em zero aparece como <b>isento</b> no texto, em vez de "0% acima de R$ 0,00".</p>
       <div className="flex items-center gap-2">
         <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Vigente a partir de</label>
-        <input type="date" className="border border-slate-200 rounded-lg px-2 py-1.5 text-sm bg-slate-50"
+        <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1.5 text-sm bg-slate-50"
           value=${de} onInput=${e => setDe(e.target.value)}/>
       </div>
       <div className="space-y-3">${PROV_TIPOS.map(tabelaTipo)}</div>
@@ -23593,6 +23659,7 @@ function RfIrBox({faixas: faixas, onSalvar: onSalvar, onExcluir: onExcluir, aber
    window.alert("Informe a data a partir da qual a tabela passa a valer.");
    return;
   }
+  if (barraAno([ [ de, "Vigência" ] ], VIG_ANO_MIN)) return;
   const fx = linhas.map(l => {
    const n = num(l.ate);
    return {
@@ -23674,7 +23741,7 @@ function RfIrBox({faixas: faixas, onSalvar: onSalvar, onExcluir: onExcluir, aber
         + faixa</button>
       <div className="flex flex-col">
         <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wide mb-1">Válido a partir de</label>
-        <input type="date" className="border border-slate-200 rounded-lg px-2 py-1.5 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-300"
+        <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1.5 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-300"
           value=${de} onInput=${e => setDe(e.target.value)}/>
       </div>
       <button onClick=${salvar}
@@ -24340,7 +24407,7 @@ function TravaBox({aberto: aberto, onToggle: onToggle}) {
   </${Card}>`;
 }
 
-const APP_DATA = "23/12/2026";
+const APP_DATA = "24/12/2026";
 
 function SobreBox({aberto: aberto, onToggle: onToggle}) {
  const sis = useSistema();
