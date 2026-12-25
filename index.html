@@ -3638,13 +3638,42 @@ function sistemaInfo(verNativa) {
  };
 }
 
-let _verNativa = null;
+let _verNativa = null, _verNativaPrazo = false, _lojaNativa = false;
+
+const lojaNativa = () => _lojaNativa;
 
 function verNativa() {
  if (_verNativa) return _verNativa;
  const I = nativoInfo();
  if (!I || !I.versao) return _verNativa = Promise.resolve("");
- return _verNativa = Promise.race([ Promise.resolve().then(() => I.versao()).then(r => verCurta(r && r.versao), () => ""), new Promise(ok => setTimeout(() => ok(""), 3e3)) ]).catch(() => "");
+ let respondeu = false;
+ return _verNativa = Promise.race([ Promise.resolve().then(() => I.versao()).then(r => {
+  respondeu = true;
+  _lojaNativa = !!(r && r.loja === true);
+  return verCurta(r && r.versao);
+ }, () => {
+  respondeu = true;
+  return "";
+ }), new Promise(ok => setTimeout(() => {
+  if (!respondeu) _verNativaPrazo = true;
+  ok("");
+ }, 3e3)) ]).catch(() => "");
+}
+
+const MOLDURA_ATUAL = {
+ windows: "1.3.0"
+};
+
+const molduraNum = v => {
+ const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(v || ""));
+ return m ? +m[1] * 1e6 + +m[2] * 1e3 + +m[3] : 0;
+};
+
+function molduraAviso(plat, molVer, loja) {
+ if (plat !== "windows" || molVer === null || molVer === undefined) return "";
+ const atual = MOLDURA_ATUAL.windows, v = verCurta(molVer);
+ if (molduraNum(molVer) >= molduraNum(atual)) return "";
+ return loja ? "Há uma versão nova do app do Windows (" + atual + "). A Microsoft Store atualiza sozinha; para adiantar, abra a Microsoft Store › Biblioteca › Obter atualizações." : "Há uma versão nova do app do Windows (" + atual + "; a deste computador é " + (v || "mais antiga") + "). Baixe o instalador novo em github.com/rms0911/InvestTrack/releases.";
 }
 
 function useSistema() {
@@ -6586,7 +6615,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.16.1";
+const APP_VER = "v2.17.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -24407,7 +24436,7 @@ function TravaBox({aberto: aberto, onToggle: onToggle}) {
   </${Card}>`;
 }
 
-const APP_DATA = "24/12/2026";
+const APP_DATA = "25/12/2026";
 
 function SobreBox({aberto: aberto, onToggle: onToggle}) {
  const sis = useSistema();
@@ -25583,6 +25612,33 @@ function pwaMostraAviso(w, aoAtualizar) {
  document.body.appendChild(d);
 }
 
+const MOLDURA_FAIXA_ID = "it-moldura-aviso";
+
+function molduraMostraAviso(texto) {
+ if (!texto || typeof document === "undefined" || document.getElementById(MOLDURA_FAIXA_ID)) return false;
+ const d = document.createElement("div");
+ d.id = MOLDURA_FAIXA_ID;
+ d.setAttribute("role", "status");
+ d.style.cssText = "position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:9999;" + "display:flex;align-items:center;gap:12px;background:#1e293b;color:#fff;padding:10px 14px;" + "border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.25);font-size:13px;width:max-content;max-width:92vw";
+ const t = document.createElement("span");
+ t.textContent = texto;
+ const x = document.createElement("button");
+ x.textContent = "Entendi";
+ x.style.cssText = "background:#10b981;color:#fff;border:0;border-radius:10px;padding:6px 12px;font-weight:700;font-size:13px;flex-shrink:0";
+ x.onclick = () => d.remove();
+ d.appendChild(t);
+ d.appendChild(x);
+ document.body.appendChild(d);
+ return true;
+}
+
+function molduraAvisoBoot() {
+ try {
+  if (!ehWindows()) return;
+  verNativa().then(v => molduraMostraAviso(molduraAviso("windows", _verNativaPrazo ? null : v, lojaNativa()))).catch(() => {});
+ } catch (e) {}
+}
+
 function pwaMarcaTeste() {
  if (typeof document === "undefined") return;
  document.title = document.title + " (TESTE)";
@@ -25596,6 +25652,7 @@ function pwaMarcaTeste() {
  try {
   if (typeof window === "undefined" || typeof navigator === "undefined" || typeof location === "undefined") return;
   if (GAVETA_SUF) pwaMarcaTeste();
+  molduraAvisoBoot();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if (!pwaPodeRegistrar(location.protocol, navigator)) return;
   let pediu = false;
