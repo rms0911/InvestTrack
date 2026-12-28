@@ -5976,11 +5976,18 @@ function reducer(s, a) {
    }, ir = {
     ...s.irpf || {}
    };
+   const ph = {
+    ...s.pxHist || {}
+   }, mp = {
+    ...s.manualPx || {}
+   };
    if (tk) {
     delete ev[tk];
     delete pv[tk];
     delete pi[tk];
     delete ir[tk];
+    delete ph[tk];
+    delete mp[tk];
    }
    return {
     ...s,
@@ -5988,7 +5995,9 @@ function reducer(s, a) {
     events: ev,
     provents: pv,
     posIni: pi,
-    irpf: ir
+    irpf: ir,
+    pxHist: ph,
+    manualPx: mp
    };
   }
 
@@ -6615,7 +6624,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.17.0";
+const APP_VER = "v2.17.1";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -9427,6 +9436,20 @@ function fxMesFaltando(state) {
  return out;
 }
 
+function buracosTd(state, a) {
+ const ix = d => (+d.slice(0, 4) - 2019) * 12 + (+d.slice(5, 7) - 1);
+ const evs = (state.events || {})[a.ticker] || [];
+ const apl = evs.filter(e => e && e.tipo === "A" && String(e.data || "").length >= 7).map(e => String(e.data)).sort();
+ if (!apl.length) return [];
+ let teto = a.rfVenc ? +a.rfVenc.slice(8, 10) > 1 ? ix(a.rfVenc) + 1 : ix(a.rfVenc) : null;
+ const p = evs.some(e => e && e.tipo === "R") ? calcPosicaoRF(a, evs, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[a.ticker], state.rfCustCfg) : null;
+ if (p && p.encerrado && p.fim) {
+  const r = ix(String(p.fim)) + 1;
+  teto = teto === null ? r : Math.min(teto, r);
+ }
+ return buracosPx(state.pxHist, a.ticker, ix(apl[0]), teto);
+}
+
 function TdImportCard({state: state, dispatch: dispatch}) {
  const rotMes = i => MESES[i % 12] + "/" + (2019 + Math.floor(i / 12));
  const [busy, setBusy] = useState(false);
@@ -9434,14 +9457,9 @@ function TdImportCard({state: state, dispatch: dispatch}) {
  const [div, setDiv] = useState([]);
  const [aberto, setAberto] = useState(false);
  const tds = (state.assets || []).filter(a => a.type === "RENDA_FIXA" && ehTesouro(a.rfTipo) && a.rfVenc);
- const tetoVenc = a => {
-  if (!a.rfVenc) return null;
-  const ix = (+a.rfVenc.slice(0, 4) - 2019) * 12 + (+a.rfVenc.slice(5, 7) - 1);
-  return +a.rfVenc.slice(8, 10) > 1 ? ix + 1 : ix;
- };
  const comBuraco = tds.map(a => ({
   a: a,
-  bur: buracosPx(state.pxHist, a.ticker, pisoPx(state, a.ticker), tetoVenc(a))
+  bur: buracosTd(state, a)
  })).filter(x => x.bur.length);
  if (!comBuraco.length) return null;
  const totalMeses = comBuraco.reduce((t, x) => t + x.bur.length, 0);
@@ -16017,7 +16035,7 @@ function AssetTable({type: assetType, state: state, dispatch: dispatch, excluir:
             <button onClick=${() => setEvAsset(a)} title="Eventos"
               className="text-slate-300 hover:text-blue-600 px-2 py-1.5 rounded-lg hover:bg-blue-50 text-sm font-bold leading-none">📋</button>
             ${excluir ? html`<button onClick=${() => {
-   if (window.confirm("Excluir " + a.ticker + "?\n\nO ativo e toda a sua base (operações, proventos, posição inicial e IRPF) serão removidos permanentemente.")) dispatch({
+   if (window.confirm("Excluir " + a.ticker + "?\n\nO ativo e toda a sua base (operações, proventos, histórico de preços, posição inicial e IRPF) serão removidos permanentemente.")) dispatch({
     type: "DEL_ASSET",
     id: a.id
    });
@@ -24436,7 +24454,7 @@ function TravaBox({aberto: aberto, onToggle: onToggle}) {
   </${Card}>`;
 }
 
-const APP_DATA = "25/12/2026";
+const APP_DATA = "28/12/2026";
 
 function SobreBox({aberto: aberto, onToggle: onToggle}) {
  const sis = useSistema();
