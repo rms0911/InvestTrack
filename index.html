@@ -6624,7 +6624,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.17.1";
+const APP_VER = "v2.18.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -9450,23 +9450,129 @@ function buracosTd(state, a) {
  return buracosPx(state.pxHist, a.ticker, ix(apl[0]), teto);
 }
 
-function TdImportCard({state: state, dispatch: dispatch}) {
- const rotMes = i => MESES[i % 12] + "/" + (2019 + Math.floor(i / 12));
+function tdFaltas(state) {
+ return (state.assets || []).filter(a => a.type === "RENDA_FIXA" && ehTesouro(a.rfTipo) && a.rfVenc).map(a => ({
+  a: a,
+  bur: buracosTd(state, a)
+ })).filter(x => x.bur.length);
+}
+
+const tdRotMes = i => MESES[i % 12] + "/" + (2019 + Math.floor(i / 12));
+
+function tdAplicaHist(state, texto) {
+ const falta = tdFaltas(state), alvos = {}, confer = [], novos = {};
+ let n = 0;
+ (state.assets || []).filter(a => a.type === "RENDA_FIXA" && ehTesouro(a.rfTipo) && a.rfVenc).forEach(a => {
+  alvos[tdChave(TD_TIPO_FAM[a.rfTipo] || "", a.rfVenc)] = a.ticker;
+ });
+ const r = tdParseHist(texto, alvos);
+ Object.keys(r.porTicker).forEach(tk => {
+  const grav = (state.pxHist || {})[tk] || {};
+  Object.keys(r.porTicker[tk]).forEach(i => {
+   const v = +grav[i];
+   if (v > 0 && Math.abs(v - r.porTicker[tk][i]) / v > .02) confer.push(tk + " " + tdRotMes(+i) + ": arquivo " + fNum2(r.porTicker[tk][i]) + " × gravado " + fNum2(v));
+  });
+ });
+ falta.forEach(({a: a, bur: bur}) => {
+  const m = {};
+  bur.forEach(i => {
+   const v = (r.porTicker[a.ticker] || {})[i];
+   if (v > 0) {
+    m[i] = v;
+    n++;
+   }
+  });
+  if (Object.keys(m).length) novos[a.ticker] = m;
+ });
+ return {
+  novos: novos,
+  n: n,
+  total: falta.reduce((t, x) => t + x.bur.length, 0),
+  confer: confer.slice(0, 5),
+  casadas: r.casadas
+ };
+}
+
+const TD_CSV_URL = "https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv";
+
+const TD_CSV_CAB = "Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha;PU Compra Manha;PU Venda Manha";
+
+const nativoTesouro = () => {
+ const R = nativoRede();
+ return R && typeof R.tesouro === "function" ? R : null;
+};
+
+function tdPedido(falta) {
+ const min = Math.min(...falta.map(x => x.bur[0]));
+ return {
+  url: TD_CSV_URL,
+  desde: 2019 + Math.floor(min / 12) + "-" + String(min % 12 + 1).padStart(2, "0") + "-01",
+  vencimentos: Array.from(new Set(falta.map(x => {
+   const v = String(x.a.rfVenc);
+   return v.slice(8, 10) + "/" + v.slice(5, 7) + "/" + v.slice(0, 4);
+  })))
+ };
+}
+
+let _tdBusca = null;
+
+function tdBuscaHist(state) {
+ if (_tdBusca) return _tdBusca;
+ const R = nativoTesouro(), falta = tdFaltas(state);
+ if (!R || !falta.length) return Promise.reject(new Error("Nada a buscar."));
+ if (semConexao()) return Promise.reject(new Error("Sem conexão com a internet. Os meses continuam faltando; tente de novo quando a internet voltar."));
+ const fora = " Tente de novo mais tarde ou importe o arquivo à mão, na tela Renda Fixa.";
+ _tdBusca = Promise.race([ Promise.resolve().then(() => R.tesouro(tdPedido(falta))), new Promise((_, nao) => setTimeout(() => nao(new Error("prazo")), 2e5)) ]).then(o => {
+  if (!o || +o.status !== 200) throw new Error("HTTP " + (o && o.status || "?"));
+  const txt = String(o.texto || "");
+  if (txt.replace(/^\uFEFF/, "").indexOf(TD_CSV_CAB) !== 0) {
+   const e = new Error("formato");
+   e.code = "FORMATO";
+   throw e;
+  }
+  return txt;
+ }).then(x => {
+  _tdBusca = null;
+  return x;
+ }, e => {
+  _tdBusca = null;
+  throw new Error((e && e.code === "FORMATO" ? "O Tesouro mudou o formato do arquivo, e nada foi gravado." : "O site do Tesouro não respondeu.") + fora);
+ });
+ return _tdBusca;
+}
+
+function TdImportCard({state: state, dispatch: dispatch, soBusca: soBusca}) {
  const [busy, setBusy] = useState(false);
  const [msg, setMsg] = useState("");
  const [div, setDiv] = useState([]);
  const [aberto, setAberto] = useState(false);
- const tds = (state.assets || []).filter(a => a.type === "RENDA_FIXA" && ehTesouro(a.rfTipo) && a.rfVenc);
- const comBuraco = tds.map(a => ({
-  a: a,
-  bur: buracosTd(state, a)
- })).filter(x => x.bur.length);
- if (!comBuraco.length) return null;
+ const [feito, setFeito] = useState("");
+ const nat = nativoTesouro(), comBuraco = tdFaltas(state);
  const totalMeses = comBuraco.reduce((t, x) => t + x.bur.length, 0);
- const alvos = {};
- tds.forEach(a => {
-  alvos[tdChave(TD_TIPO_FAM[a.rfTipo] || "", a.rfVenc)] = a.ticker;
- });
+ const listaDiv = div.length ? html`<div className="mt-2 text-[10px] bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-2 text-rose-700 leading-relaxed">
+    <span className="block font-bold mb-0.5">⚠️ Meses que já existiam divergem do arquivo — confira antes de confiar:</span>
+    ${div.map(d => html`<span key=${d} className="block tabular-nums">${d}</span>`)}
+  </div>` : null;
+ if (!comBuraco.length) return feito ? html`<div className="border border-emerald-200 bg-emerald-50 rounded-xl mb-3 px-3 py-2 text-[11px] text-emerald-700">
+    <b>✓ ${feito}</b>${listaDiv}</div>` : null;
+ if (soBusca && !nat) return null;
+ const aplica = (texto, origem) => {
+  const r = tdAplicaHist(state, texto);
+  if (r.n) dispatch({
+   type: "PREENCHE_PX",
+   p: r.novos
+  });
+  setDiv(r.confer);
+  if (r.n === r.total) setFeito(r.n + " mês(es) de preço do Tesouro preenchido(s) " + origem + ".");
+  setMsg(r.n ? r.n + " mês(es) preenchido(s) de " + r.total + " · " + r.casadas + " linha(s) do arquivo usada(s)" : "Nenhum mês preenchido — o arquivo não tem preço para os meses que faltam.");
+ };
+ const busca = () => {
+  if (busy) return;
+  setBusy(true);
+  setDiv([]);
+  setMsg("Buscando no site do Tesouro… pode levar um minuto.");
+  tdBuscaHist(state).then(txt => aplica(txt, "pela busca no site do Tesouro")).catch(e => setMsg("⚠️ " + e.message)).then(() => setBusy(false));
+ };
  const leArquivo = ev => {
   const arq = ev.target.files && ev.target.files[0];
   if (!arq) return;
@@ -9480,37 +9586,7 @@ function TdImportCard({state: state, dispatch: dispatch}) {
   };
   fr.onload = () => {
    try {
-    const r = tdParseHist(fr.result, alvos);
-    const confer = [];
-    Object.keys(r.porTicker).forEach(tk => {
-     const grav = (state.pxHist || {})[tk] || {};
-     Object.keys(r.porTicker[tk]).forEach(i => {
-      const v = +grav[i];
-      if (v > 0) {
-       const d = Math.abs(v - r.porTicker[tk][i]) / v;
-       if (d > .02) confer.push(tk + " " + rotMes(+i) + ": arquivo " + fNum2(r.porTicker[tk][i]) + " × gravado " + fNum2(v));
-      }
-     });
-    });
-    const novos = {};
-    let n = 0;
-    comBuraco.forEach(({a: a, bur: bur}) => {
-     const m = {};
-     bur.forEach(i => {
-      const v = (r.porTicker[a.ticker] || {})[i];
-      if (v > 0) {
-       m[i] = v;
-       n++;
-      }
-     });
-     if (Object.keys(m).length) novos[a.ticker] = m;
-    });
-    if (n) dispatch({
-     type: "PREENCHE_PX",
-     p: novos
-    });
-    setDiv(confer.slice(0, 5));
-    setMsg(n ? n + " mês(es) preenchido(s) de " + totalMeses + " · " + r.casadas + " linha(s) do arquivo usada(s)" : "Nenhum mês preenchido — o arquivo não tem preço para os meses que faltam.");
+    aplica(fr.result, "pelo arquivo");
    } catch (e) {
     setMsg("Erro ao processar: " + e.message);
    }
@@ -9522,18 +9598,28 @@ function TdImportCard({state: state, dispatch: dispatch}) {
  const listaFalta = comBuraco.map(x => {
   const venc = x.a.rfVenc && x.a.rfVenc <= hojeIso;
   return html`<span key=${x.a.ticker} className="block">
-      • <b>${x.a.ticker}</b> — ${x.bur.length} mês(es): ${rotMes(x.bur[0])} a ${rotMes(x.bur[x.bur.length - 1])}
+      • <b>${x.a.ticker}</b> — ${x.bur.length} mês(es): ${tdRotMes(x.bur[0])} a ${tdRotMes(x.bur[x.bur.length - 1])}
       <span className="text-slate-400">${venc ? " (vencido — o gráfico é tudo o que ainda muda)" : " (o mês corrente vem do sync diário, não daqui)"}</span></span>`;
  });
- const listaDiv = div.length ? html`<div className="mt-2 text-[10px] bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-2 text-rose-700 leading-relaxed">
-    <span className="block font-bold mb-0.5">⚠️ Meses que já existiam divergem do arquivo — confira antes de confiar:</span>
-    ${div.map(d => html`<span key=${d} className="block tabular-nums">${d}</span>`)}
+ const alerta = nat ? html`<div className="border border-amber-200 bg-amber-50 rounded-xl mb-3 px-3 py-2.5">
+    <p className="text-xs font-bold text-amber-800">${"⚠️ Faltam " + totalMeses + " mês(es) de preço do Tesouro"}</p>
+    <div className="text-[11px] text-amber-800 mt-1 mb-1.5">${listaFalta}</div>
+    <p className="text-[11px] text-amber-700 leading-relaxed">
+      Toque em buscar para o app pegar esses preços no site do Tesouro. Enquanto faltarem, o gráfico
+      desses meses usa a curva. Valor atual, IR e líquido não mudam. O download é de até 15 MB,
+      bem menos quando só faltam meses recentes.</p>
+    <button onClick=${busca} disabled=${busy}
+      className="mt-2 w-full px-4 py-2 bg-amber-600 text-white rounded-lg text-sm font-bold hover:bg-amber-700">
+      ${busy ? "⏳ Buscando…" : "🔎 Buscar os preços que faltam"}</button>
+    ${msg ? html`<p className="text-[11px] text-amber-800 mt-2">${msg}</p>` : null}
+    ${listaDiv}
   </div>` : null;
- return html`<div className="border border-slate-200 bg-slate-50/60 rounded-xl mb-3 overflow-hidden">
+ if (soBusca) return alerta;
+ const manual = html`<div className="border border-slate-200 bg-slate-50/60 rounded-xl mb-3 overflow-hidden">
     <div className="px-3 py-2 flex items-center gap-2 cursor-pointer select-none"
       onClick=${() => setAberto(!aberto)}>
       <span className="text-[10px] text-slate-400">${aberto ? "▼" : "▶"}</span>
-      <span className="text-[11px] font-bold text-slate-500">📈 Gráfico: ${totalMeses} mês(es) sem PU do Tesouro</span>
+      <span className="text-[11px] font-bold text-slate-500">${nat ? "📁 Importar o arquivo à mão (reserva)" : "📈 Gráfico: " + totalMeses + " mês(es) sem PU do Tesouro"}</span>
       <span className="text-[10px] text-slate-400 ml-auto text-right leading-tight">não muda valor atual,<br className="sm:hidden"/> IR nem líquido</span>
     </div>
     <div style=${{
@@ -9544,7 +9630,8 @@ function TdImportCard({state: state, dispatch: dispatch}) {
       viram degrau no gráfico — é <b>só isso</b> que a importação conserta. O valor atual, o IR e o
       líquido saem do PU do mês da data de corte e do custo de compra, e o mês corrente nunca é
       pedido aqui: ele vem do sync diário.</p>
-    <div className="text-[10px] text-slate-600 mb-2">${listaFalta}</div>
+    ${nat ? null : html`<div className="text-[10px] text-slate-600 mb-2">${listaFalta}</div>`}
+    ${nat ? null : html`<p className="text-[10px] text-slate-600 leading-relaxed mb-2">${ehNativo() ? "Instale a versão nova do " + nomeAppNativo() + " e a busca passa a ser por um botão, sem baixar arquivo." : "Nos apps InvestTrack para Android e Windows a busca é por um botão, sem baixar arquivo. O site do Tesouro não permite isso no navegador."}</p>`}
     <p className="text-[10px] text-slate-600 leading-relaxed mb-2">
       <b>Passo a passo:</b><br/>
       1. Abra <b>tesourotransparente.gov.br</b> → Conjuntos de dados → <b>Preços e Taxas dos Títulos</b><br/>
@@ -9553,10 +9640,11 @@ function TdImportCard({state: state, dispatch: dispatch}) {
       4. Só mês <b>vazio</b> é preenchido — o que já está gravado nunca é tocado</p>
     <input type="file" accept=".csv,text/csv" disabled=${busy} onChange=${leArquivo}
       className="block w-full text-[11px] text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[11px] file:font-bold file:bg-indigo-600 file:text-white"/>
-    ${msg ? html`<p className="text-[10px] text-slate-600 mt-2">${msg}</p>` : null}
-    ${listaDiv}
+    ${msg && !nat ? html`<p className="text-[10px] text-slate-600 mt-2">${msg}</p>` : null}
+    ${nat ? null : listaDiv}
     </div>
   </div>`;
+ return nat ? html`<${Fragment}>${alerta}${manual}<//>` : manual;
 }
 
 const MAM_COR = {
@@ -16726,11 +16814,13 @@ async function syncClasseNu(state, dispatch, classe, onMsg, sig) {
   }
   const et = await syncEtfRF(state, dispatch, msg, sig);
   if (et.n) stamp();
+  const falTd = tdFaltas(state).reduce((t, x) => t + x.bur.length, 0);
+  const notas = (et.notas || []).concat(falTd ? [ "⚠️ faltam " + falTd + " mês(es) de preço do Tesouro: veja o aviso em Renda Fixa" ] : []);
   return {
    classe: classe,
    n: novos + Object.keys(prices).length + et.n,
    erros: erros.concat(et.erros),
-   notas: et.notas,
+   notas: notas,
    cota: et.cota || null,
    nYahoo: et.nYahoo || 0,
    reserva: et.reserva || []
@@ -17587,6 +17677,7 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
     </${Card}>
 
     <${LacunasCard} state=${state} dispatch=${dispatch}/>
+    <${TdImportCard} state=${state} dispatch=${dispatch} soBusca=${true}/>
 
     ${ORDEM.filter(type => byType[type]).map(type => {
   const T = AT[type];
@@ -24454,7 +24545,7 @@ function TravaBox({aberto: aberto, onToggle: onToggle}) {
   </${Card}>`;
 }
 
-const APP_DATA = "28/12/2026";
+const APP_DATA = "29/12/2026";
 
 function SobreBox({aberto: aberto, onToggle: onToggle}) {
  const sis = useSistema();
