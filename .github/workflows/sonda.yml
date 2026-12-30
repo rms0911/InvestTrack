@@ -1,0 +1,29 @@
+# Temporário: só lê o arquivo público do Tesouro e mostra o resultado. Não publica nada.
+name: sonda
+on:
+  push:
+    branches: ['sonda-tesouro']
+permissions:
+  contents: read
+jobs:
+  sonda:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - shell: bash
+        run: |
+          B=https://www.tesourotransparente.gov.br/ckan
+          R=796d2059-14e9-44e3-80c9-2d9e30b405c1
+          U=$B/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/$R/download/precotaxatesourodireto.csv
+          O='Origin: https://rms0911.github.io'
+          echo "== CSV"; curl -sS -m 150 -H "$O" -D h.txt -o f.csv -w 'status %{http_code} tam %{size_download} t %{time_total} redir %{redirect_url}\n' "$U" || true
+          cat h.txt || true; head -n 4 f.csv || true; tail -n 3 f.csv || true; wc -l f.csv || true
+          echo "== gzip"; curl -sS -m 150 -H 'Accept-Encoding: gzip' -o z -w '%{http_code} %{size_download} %{time_total}\n' "$U" || true
+          echo "== Ano: linhas, primeira, ultima"; awk -F';' 'NR>1{split($3,d,"/"); a=substr(d[3],1,4); c[a]++; if(!(a in p))p[a]=NR; u[a]=NR} END{for(a in c)print a,c[a],p[a],u[a]}' f.csv | sort || true
+          grep 'Tesouro Selic;01/03/2031' f.csv | head -n 3 || true
+          cut -d';' -f1 f.csv | sort | uniq -c || true
+          echo "== API"; curl -sS -m 60 -H "$O" -i "$B/api/3/action/datastore_search?resource_id=$R&limit=2" | head -c 2500 || true; echo
+          echo "== FIM"
