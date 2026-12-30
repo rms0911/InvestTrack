@@ -18,6 +18,7 @@ const COMANDOS: &[&str] = &[
     "aviso_permissao",
     "avisos_guardar",
     "avisos_atrasados",
+    "rede_tesouro",
     "rede_get",
     "info_versao",
     "fechar_ok",

@@ -48,7 +48,7 @@ if (LOJA) {
   app.on("exit", () => { saiu = true; });
 }
 const sai = c => { if (!saiu) { if (app) app.kill(); else spawnSync("taskkill", ["/IM", "investtrack.exe", "/F"]); } process.exit(c); };
-setTimeout(() => { console.log("✗ o teste passou de 5 minutos"); sai(1); }, 300000).unref();
+setTimeout(() => { console.log("✗ o teste passou de 12 minutos"); sai(1); }, 720000).unref();
 
 let alvo;
 for (let i = 0; i < 60 && !alvo; i++) {
@@ -66,7 +66,7 @@ await new Promise((ok, err) => { ws.onopen = ok; ws.onerror = err; });
 let n = 0; const espera = new Map();
 ws.onmessage = m => { const d = JSON.parse(m.data); if (espera.has(d.id)) { espera.get(d.id)(d); espera.delete(d.id); } };
 const avalia = expr => new Promise(ok => { const id = ++n; espera.set(id, d => ok(d.result?.result?.value ?? d)); ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: expr, awaitPromise: true, returnByValue: true } })); });
-const cmd = (c, a = {}) => { chamados.add(c); return avalia(`Promise.race([window.__TAURI_INTERNALS__.invoke(${JSON.stringify(c)},${JSON.stringify(a)}).then(r=>({ok:r}),e=>({erro:(e&&e.code)||String((e&&e.message)||e)})),new Promise(r=>setTimeout(()=>r({erro:"SEM RESPOSTA"}),40000))])`); };
+const cmd = (c, a = {}, prazo = 40000) => { chamados.add(c); return avalia(`Promise.race([window.__TAURI_INTERNALS__.invoke(${JSON.stringify(c)},${JSON.stringify(a)}).then(r=>({ok:r}),e=>({erro:(e&&e.code)||String((e&&e.message)||e)})),new Promise(r=>setTimeout(()=>r({erro:"SEM RESPOSTA"}),${prazo}))])`); };
 await dorme(5000);
 
 let r;
@@ -91,6 +91,17 @@ r = await cmd("aviso_mostrar", { titulo: "Teste", corpo: "Teste", acoes: [], ext
 r = await cmd("rede_get", { url: "https://example.com/" }); t("rede_get recusa domínio fora da lista", r.erro === "PROIBIDO", r);
 r = await cmd("rede_get", { url: "https://query1.finance.yahoo.com/v8/finance/chart/PETR4.SA?range=1d&interval=1d" }); t("rede_get chega ao Yahoo", !!r.ok?.status || r.erro === "REDE", r);
 if (r.ok) console.log("  Yahoo respondeu " + r.ok.status);
+
+// §132: o histórico do Tesouro, contra o site de verdade. Três tentativas, para uma oscilação não reprovar.
+const TD = "https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv";
+const tesouro = async desde => { let x; for (let i = 0; i < 3; i++) { x = await cmd("rede_tesouro", { url: TD, vencimentos: ["01/03/2031"], desde }, 90000); if (x.ok?.status === 200) break; await dorme(3000); } return x; };
+for (const [u, v, d] of [["https://example.com/a.csv", ["01/03/2031"], "2026-11-01"], [TD, ["01/03/2031;x"], "2026-11-01"], [TD, [], "2026-11-01"], [TD, ["01/03/2031"], "ontem"]]) { r = await cmd("rede_tesouro", { url: u, vencimentos: v, desde: d }); t("rede_tesouro recusa pedido fora da regra", r.erro === "PROIBIDO", r); }
+const resumo = x => x.ok ? { ...x.ok, texto: x.ok.texto?.slice(0, 200) } : x;
+r = await tesouro("2026-11-01"); { const l = (r.ok?.texto || "").trim().split("\n");
+  t("🔴 rede_tesouro: cabeçalho e só o vencimento pedido", l[0].startsWith("Tipo Titulo;Data Vencimento;Data Base;") && l.length > 20 && l.slice(1).every(x => x.split(";")[1] === "01/03/2031"), resumo(r));
+  t("🔴 rede_tesouro: para de baixar depois do período", r.ok?.parou === true && r.ok.bytes < 8e6, resumo(r)); console.log("  período curto: " + JSON.stringify({ ...r.ok, texto: l.length + " linhas" })); }
+r = await tesouro("2002-01-01"); t("🔴 rede_tesouro: arquivo inteiro", r.ok?.parou === false && r.ok.lidas > 150000 && r.ok.bytes > 12e6, resumo(r));
+if (r.ok) console.log("  inteiro: " + r.ok.lidas + " linhas, " + r.ok.bytes + " bytes, devolve " + r.ok.texto.length);
 
 // O caso do Rodrigo: o seletor de pasta tem de ABRIR. Fechar sem escolher = "CANCELADO".
 const pedido = cmd("pasta_escolher", { chave: "local" });

@@ -7,13 +7,14 @@
 name: apk
 on:
   push:
-    branches: [main]
+    # teste-apk*: testa e compila, sem publicar (§132).
+    branches: [main, 'teste-apk*']
     paths: ['nativo/**', '.github/workflows/apk.yml']
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: apk
+  group: apk-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   build:
@@ -30,6 +31,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # §132: o leitor do arquivo do Tesouro, contra o site de verdade. Falhou, não publica.
+      - name: Testar a busca do histórico do Tesouro
+        run: |
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/td" nativo/android/app/src/main/java/io/github/rms0911/investtrack/TesouroCsv.java nativo/teste/TesouroTeste.java
+          java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "$RUNNER_TEMP/td" io.github.rms0911.investtrack.TesouroTeste \
+            https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv
       - name: Dependências e sincronia do Capacitor
         working-directory: nativo
         run: |
@@ -57,7 +64,7 @@ jobs:
           ./gradlew --no-daemon assembleRelease -PitVersionCode=${{ github.run_number }} -PitVersionName="$VER"
           find app/build/outputs/apk -name "*.apk" -print
       - name: Publicar em Releases
-        if: env.TEM_CHAVE == 'true'
+        if: env.TEM_CHAVE == 'true' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

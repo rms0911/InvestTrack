@@ -21,6 +21,10 @@ import java.nio.charset.StandardCharsets;
  *   · só https, só GET, só os hosts de HOSTS, sem usuário@ e sem porta;
  *   · sem seguir redirecionamento (um 30x não leva a outro domínio);
  *   · resposta com teto de tamanho e prazo.
+ *
+ * 1.5.0 (§132): `tesouro` lê o histórico de preços do Tesouro (~15 MB) e devolve só as linhas dos
+ * títulos pedidos. Porta à parte, com o seu próprio endereço permitido (TesouroCsv): o `get` continua
+ * só no Yahoo e com 2 MB.
  */
 @CapacitorPlugin(name = "Rede")
 public class RedePlugin extends Plugin {
@@ -44,6 +48,35 @@ public class RedePlugin extends Plugin {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    @PluginMethod
+    public void tesouro(final PluginCall call) {
+        final String url = call.getString("url");
+        final String desde = call.getString("desde");
+        final java.util.List<String> venc = new java.util.ArrayList<>();
+        com.getcapacitor.JSArray a = call.getArray("vencimentos");
+        for (int i = 0; a != null && i < a.length(); i++) venc.add(a.optString(i, ""));
+        if (!TesouroCsv.urlOk(url) || !TesouroCsv.pedidoOk(venc, desde)) {
+            call.reject("Endereço ou pedido não permitido.", "PROIBIDO");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                TesouroCsv f = TesouroCsv.baixa(url, venc, desde, UA);
+                JSObject r = new JSObject();
+                r.put("status", f.status);
+                r.put("texto", f.texto);
+                r.put("lidas", f.lidas);
+                r.put("bytes", f.bytes);
+                r.put("parou", f.parou);
+                call.resolve(r);
+            } catch (IllegalStateException e) {
+                call.reject("O arquivo do Tesouro veio num formato inesperado.", "FORMATO");
+            } catch (IOException | java.net.URISyntaxException | RuntimeException e) {
+                call.reject("O site do Tesouro não respondeu.", "REDE");
+            }
+        }).start();
     }
 
     @PluginMethod

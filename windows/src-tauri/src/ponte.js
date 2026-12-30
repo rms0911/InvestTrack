@@ -155,7 +155,9 @@
   };
   // §101 (1.2.0): a consulta das cotações por fora da página (lista fechada de domínios no Rust).
   // Não segura o fechar (`livre`): cotação não é gravação.
-  var Rede={get:function(o){return livre("rede_get",{url:o&&o.url});}};
+  var Rede={get:function(o){return livre("rede_get",{url:o&&o.url});},
+    // §132 (1.4.0): o histórico do Tesouro, já filtrado pelos títulos pedidos.
+    tesouro:function(o){o=o||{};return livre("rede_tesouro",{url:o.url,vencimentos:o.vencimentos,desde:o.desde});}};
   // §120 (1.2.1): a versão desta moldura (o app mostra "App Windows 1.2.1" ao lado da versão).
   var Info={versao:function(){return livre("info_versao");}};
   window.Capacitor={

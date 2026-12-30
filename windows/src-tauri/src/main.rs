@@ -9,6 +9,7 @@
 // automáticos antigos, e a trava mora AQUI (como no Java do Android, §92.3): só nome que case
 // exatamente "<prefixo>_auto_AAAA-MM-DD.json", só depois de gravar o do dia, nunca o recém-gravado.
 //
+// 1.4.0 (§132): plugin "Rede" ganha `tesouro`, o histórico de preços do Tesouro já filtrado.
 // 1.2.2 (§121): os comandos ganharam permissão (build.rs + capabilities); antes o Tauri recusava todos.
 // 1.2.0 (§101): plugin "Rede" — o Yahoo Finance buscado por aqui, fora da regra de CORS.
 // 1.1.0 (§98): Windows Hello (plugin "Trava", a mesma conversa do Android) e avisos com o app
@@ -456,6 +457,21 @@ async fn rede_get(url: String) -> R {
     }
 }
 
+// §132 (1.4.0): o histórico de preços do Tesouro (~15 MB), devolvendo só as linhas dos títulos pedidos.
+// Porta à parte do rede_get, com o seu próprio endereço permitido.
+#[tauri::command]
+async fn rede_tesouro(url: String, vencimentos: Vec<String>, desde: String) -> R {
+    if !rede::tesouro_url_ok(&url) || !rede::tesouro_pedido_ok(&vencimentos, &desde) {
+        return Err(erro("PROIBIDO", "Endereço ou pedido não permitido."));
+    }
+    match rede::tesouro(&url, &vencimentos, &desde).await {
+        Ok((status, bytes, f)) => {
+            Ok(json!({ "status": status, "texto": f.saida, "lidas": f.lidas, "bytes": bytes, "parou": f.parou }))
+        }
+        Err((c, m)) => Err(erro(c, m)),
+    }
+}
+
 // §120 (1.2.1): a versão desta moldura, para a página mostrar ao lado da versão do app. Vem do
 // `version` que o robô passa ao `tauri build` (o arquivo windows/VERSAO). Só lê.
 #[tauri::command]
@@ -489,6 +505,7 @@ fn main() {
             aviso_permissao,
             avisos_guardar,
             avisos_atrasados,
+            rede_tesouro,
             rede_get,
             info_versao,
             fechar_ok

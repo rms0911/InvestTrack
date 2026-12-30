@@ -1,7 +1,7 @@
 # Política de privacidade — InvestTrack
 
 *Vale para o InvestTrack no navegador, no Android e no Windows (inclusive o instalado pela Microsoft Store,
-publicado como "InvestTrack - Gestão de Investimentos", editor Track Apps). Atualizada em 24/12/2026.*
+publicado como "InvestTrack - Gestão de Investimentos", editor Track Apps). Atualizada em 29/12/2026.*
 
 **Resumo:** o InvestTrack não envia seus dados para o desenvolvedor. Sua carteira fica no seu aparelho e nos
 backups que você mesmo escolhe. Para buscar cotações e índices, o app consulta serviços de terceiros, mandando
@@ -27,6 +27,7 @@ o código do ativo, da moeda ou do índice e, nos serviços que exigem, a chave 
   | AwesomeAPI | dólar e criptomoedas | código da moeda |
   | Banco Central do Brasil | CDI, Selic, IPCA e dólar (PTAX) | código da série e o período |
   | Tesouro Direto | preços dos títulos públicos | nada além do pedido da lista de preços |
+  | Tesouro Transparente (só nos apps de Android e Windows, quando você toca em buscar) | histórico de preços dos títulos públicos | nada além do pedido do arquivo; os seus títulos são separados no aparelho |
 
   Esses serviços veem o endereço IP do aparelho, conforme as políticas deles. Quantidades, valores e operações
   **não** são enviados.

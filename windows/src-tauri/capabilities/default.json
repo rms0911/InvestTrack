@@ -22,6 +22,7 @@
     "allow-aviso-permissao",
     "allow-avisos-guardar",
     "allow-avisos-atrasados",
+    "allow-rede-tesouro",
     "allow-rede-get",
     "allow-info-versao",
     "allow-fechar-ok"
