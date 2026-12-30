@@ -868,22 +868,23 @@ const COM_OPS = {
  RENDA_FIXA: 1
 };
 
-const RF_TIPOS = [ "CDB", "RDB", "LC", "LCI", "LCA", "LCD", "CRI", "CRA", "Debênture", "Debênture incentivada", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem.", "ETF de Renda Fixa" ];
+const RF_TIPOS = [ "CDB", "RDB", "LC", "LCI", "LCA", "LCD", "LIG", "CRI", "CRA", "Debênture", "Debênture incentivada", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem.", "ETF de Renda Fixa" ];
 
 const RF_ISENTOS = {
  LCI: 1,
  LCA: 1,
  LCD: 1,
+ LIG: 1,
  CRI: 1,
  CRA: 1,
  "Debênture incentivada": 1
 };
 
-const rfEhIsento = asset => !!RF_ISENTOS[String(asset && asset.rfTipo || "").trim()];
-
 const MENU_COD_IRPF = "Códigos IRPF Renda Variável";
 
 const CAMINHO_COD_IRPF = "Configurações › " + MENU_COD_IRPF;
+
+const MENU_TRIB_RF = "Tributação da Renda Fixa por tipo";
 
 const MENU_COD_IRPF_RF = "Códigos IRPF Renda Fixa";
 
@@ -1123,10 +1124,10 @@ const COD_POR_CLASSE = {
  ALUGUEL: "TE_ALUGUEL"
 };
 
-function codBensDireitos(asset, codCfg, dataISO, rfCodCfg) {
+function codBensDireitos(asset, codCfg, dataISO, rfCodCfg, rfIsento) {
  if (!asset) return "";
  const cls = asset.type === "EXTINTO" ? asset.origem || "" : asset.type;
- if (cls === "RENDA_FIXA") return codRfDoAtivo(asset, rfCodCfg, dataISO);
+ if (cls === "RENDA_FIXA") return codRfDoAtivo(asset, rfCodCfg, dataISO, rfIsento);
  const k = cls === "ETF_US" && ehStockEUA(asset) ? "BD_STOCK_US" : COD_POR_CLASSE[cls];
  if (!k) return "";
  return String(codIrpfEm(codCfg, dataISO)[k] || "").trim();
@@ -1159,13 +1160,17 @@ function codIrpfEm(cfgArr, dataISO) {
  };
 }
 
+const RF_EXIS = "Isentos que passaram a pagar IR";
+
 const RF_COD_K = {
+ [RF_EXIS]: "EXIS",
  CDB: "CDB",
  RDB: "RDB",
  LC: "LC",
  LCI: "LCI",
  LCA: "LCA",
  LCD: "LCD",
+ LIG: "LIG",
  CRI: "CRI",
  CRA: "CRA",
  "Debênture": "DEB",
@@ -1191,7 +1196,12 @@ const COD_RF_CPS = [].concat(RF_TIPOS.map((t, i) => ({
  rfTipo: t,
  grupo: "BD",
  lbl2: i === 0 ? "Bens e Direitos" : undefined
-})), RF_TIPOS.filter(t => RF_ISENTOS[t]).map((t, i) => ({
+})), [ {
+ k: "BD_EXIS",
+ lbl: RF_EXIS,
+ rfTipo: RF_EXIS,
+ grupo: "BD"
+} ], RF_TIPOS.filter(t => RF_ISENTOS[t]).map((t, i) => ({
  k: "RD_" + RF_COD_K[t],
  lbl: t,
  rfTipo: t,
@@ -1203,10 +1213,18 @@ const COD_RF_CPS = [].concat(RF_TIPOS.map((t, i) => ({
  rfTipo: t,
  grupo: "TE",
  lbl2: i === 0 ? "Rend. Sujeitos à Tributação Exclusiva/Definitiva" : undefined
-})));
+})), [ {
+ k: "RD_EXIS",
+ lbl: RF_EXIS,
+ rfTipo: RF_EXIS,
+ grupo: "TE"
+} ]);
 
 function rfCodsVig(bd, rd) {
- const o = {};
+ const o = {
+  BD_EXIS: "N/A",
+  RD_EXIS: "N/A"
+ };
  Object.keys(bd || {}).forEach(txt => (bd[txt] || []).forEach(t => {
   o["BD_" + RF_COD_K[t]] = txt;
  }));
@@ -1226,12 +1244,12 @@ const RF_REND_TRIB = [ "CDB", "RDB", "LC", "Debênture", "Tesouro Selic", "Tesou
 const COD_RF_SEED = [ {
  de: "2010-01-01",
  ...rfCodsVig({
-  "Código 45": [ "CDB", "RDB", "LC", "LCI", "LCA", "CRI", "CRA", "Debênture", "Debênture incentivada", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem." ],
+  "Código 45": [ "CDB", "RDB", "LC", "LCI", "LCA", "LIG", "CRI", "CRA", "Debênture", "Debênture incentivada", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem." ],
   "N/A": [ "LCD", "ETF de Renda Fixa" ],
   "Código 49": [ "Outro" ]
  }, {
   "Código 06": RF_REND_TRIB,
-  "Código 12": [ "LCI", "LCA", "CRI", "CRA" ],
+  "Código 12": [ "LCI", "LCA", "LIG", "CRI", "CRA" ],
   "Código 26": [ "Debênture incentivada" ],
   "N/A": [ "LCD", "Outro" ]
  })
@@ -1239,13 +1257,13 @@ const COD_RF_SEED = [ {
  de: "2022-01-01",
  ...rfCodsVig({
   "Grupo 04 Código 02": [ "CDB", "RDB", "LC", "Debênture", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem." ],
-  "Grupo 04 Código 03": [ "LCI", "LCA", "CRI", "CRA", "Debênture incentivada" ],
+  "Grupo 04 Código 03": [ "LCI", "LCA", "LIG", "CRI", "CRA", "Debênture incentivada" ],
   "N/A": [ "LCD" ],
   "Grupo 07 Código 08": [ "ETF de Renda Fixa" ],
   "Grupo 04 Código 99": [ "Outro" ]
  }, {
   "Código 06": RF_REND_TRIB,
-  "Código 12": [ "LCI", "LCA", "CRI", "CRA" ],
+  "Código 12": [ "LCI", "LCA", "LIG", "CRI", "CRA" ],
   "Código 26": [ "Debênture incentivada" ],
   "N/A": [ "LCD", "Outro" ]
  })
@@ -1253,12 +1271,25 @@ const COD_RF_SEED = [ {
  de: "2024-01-01",
  ...rfCodsVig({
   "Grupo 04 Código 02": [ "CDB", "RDB", "LC", "Debênture", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem." ],
-  "Grupo 04 Código 03": [ "LCI", "LCA", "LCD", "CRI", "CRA", "Debênture incentivada" ],
+  "Grupo 04 Código 03": [ "LCI", "LCA", "LCD", "LIG", "CRI", "CRA", "Debênture incentivada" ],
   "Grupo 07 Código 08": [ "ETF de Renda Fixa" ],
   "Grupo 04 Código 99": [ "Outro" ]
  }, {
   "Código 06": RF_REND_TRIB,
-  "Código 12": [ "LCI", "LCA", "LCD", "CRI", "CRA" ],
+  "Código 12": [ "LCI", "LCA", "LCD", "LIG", "CRI", "CRA" ],
+  "Código 26": [ "Debênture incentivada" ],
+  "N/A": [ "Outro" ]
+ })
+}, {
+ de: "2027-01-01",
+ ...rfCodsVig({
+  "Grupo 04 Código 02": [ "CDB", "RDB", "LC", "Debênture", "Tesouro Selic", "Tesouro Reserva", "Tesouro Prefixado", "Tesouro Prefixado c/ Juros Sem.", "Tesouro IPCA+", "Tesouro IPCA+ c/ Juros Sem.", RF_EXIS ],
+  "Grupo 04 Código 03": [ "LCI", "LCA", "LCD", "LIG", "CRI", "CRA", "Debênture incentivada" ],
+  "Grupo 07 Código 08": [ "ETF de Renda Fixa" ],
+  "Grupo 04 Código 99": [ "Outro" ]
+ }, {
+  "Código 06": RF_REND_TRIB.concat([ RF_EXIS ]),
+  "Código 12": [ "LCI", "LCA", "LCD", "LIG", "CRI", "CRA" ],
   "Código 26": [ "Debênture incentivada" ],
   "N/A": [ "Outro" ]
  })
@@ -1308,7 +1339,7 @@ function rfDeclaraGrupos(rfCodCfg, dataISO) {
  };
  const na = g => COD_RF_CPS.filter(x => x.grupo === g).filter(x => {
   const v = String(vig[x.k] || "").trim();
-  return !v || v === "N/A";
+  return !v || v === "N/A" && x.rfTipo !== RF_EXIS;
  }).map(x => x.rfTipo);
  return {
   de: vig.de,
@@ -1322,11 +1353,17 @@ function rfDeclaraGrupos(rfCodCfg, dataISO) {
  };
 }
 
-function codRfDoAtivo(asset, rfCodCfg, dataISO) {
+function rfCodKey(asset, isento) {
+ const t = String(asset && asset.rfTipo || "").trim(), k = RF_COD_K[t];
+ if (!k || k === "ETFRF" || isento === undefined || !!RF_ISENTOS[t] === !!isento) return k;
+ return isento ? "LCI" : "EXIS";
+}
+
+function codRfDoAtivo(asset, rfCodCfg, dataISO, isento) {
  if (!asset) return "";
  const cls = asset.type === "EXTINTO" ? asset.origem || "" : asset.type;
  if (cls !== "RENDA_FIXA") return "";
- const k = RF_COD_K[String(asset && asset.rfTipo || "").trim()];
+ const k = rfCodKey(asset, isento);
  if (!k) return "";
  return String(codRfEm(rfCodCfg, dataISO)["BD_" + k] || "").trim();
 }
@@ -2655,6 +2692,64 @@ function aliqRF(cfgVig, dias) {
  return fx.length ? +fx[fx.length - 1].aliq || 0 : 0;
 }
 
+const RF_TRIB_SEED = [ {
+ de: "2005-01-01",
+ base: "E",
+ lei: "Regra de origem",
+ tipos: RF_TIPOS.filter(t => t !== "ETF de Renda Fixa").reduce((o, t) => {
+  o[RF_COD_K[t]] = {
+   r: RF_ISENTOS[t] ? "I" : "T"
+  };
+  return o;
+ }, {})
+}, {
+ de: "2027-01-01",
+ base: "E",
+ lei: "Lei 15.588/2026",
+ tipos: [ "LCI", "LCA", "LIG", "CRI", "CRA" ].reduce((o, k) => {
+  o[k] = {
+   r: "F",
+   a: .05
+  };
+  return o;
+ }, {})
+} ];
+
+const _ordTrib = (x, y) => String(x.de || "").localeCompare(String(y.de || "")) || String(x.base || "E").localeCompare(String(y.base || "E"));
+
+const rfTribLista = cfg => (cfg && cfg.length ? cfg : RF_TRIB_SEED).slice().sort(_ordTrib);
+
+function rfRegime(cfg, tipo, dEmis, dResg) {
+ const k = RF_COD_K[String(tipo || "").trim()];
+ let v = RF_TRIB_SEED[0].tipos[k] || {
+  r: "T"
+ };
+ if (k) rfTribLista(cfg).forEach(x => {
+  const t = (x.tipos || {})[k];
+  if (t && String((x.base === "R" ? dResg : dEmis) || "") >= String(x.de || "")) v = t;
+ });
+ return v;
+}
+
+const rfAliqReg = (reg, irVig, dias) => reg.r === "I" ? 0 : reg.r === "F" ? +reg.a || 0 : aliqRF(irVig, dias);
+
+const rfDataEmis = (asset, dataAplic) => {
+ const e = String(asset && asset.rfEmis || ""), d = String(dataAplic || "");
+ return e && (!d || e < d) ? e : d;
+};
+
+const rfPedeEmissao = (cfg, tipo) => {
+ const k = RF_COD_K[String(tipo || "").trim()];
+ return !!k && rfTribLista(cfg).some(x => x.base !== "R" && x.de > RF_TRIB_SEED[0].de && (x.tipos || {})[k]);
+};
+
+function rfIsentoEm(asset, state, dataISO) {
+ const ap = (((state || {}).events || {})[(asset || {}).ticker] || []).filter(e => e && e.tipo === "A" && e.data).map(e => String(e.data)).sort()[0] || "";
+ return rfRegime((state || {}).rfTribCfg, (asset || {}).rfTipo, rfDataEmis(asset, ap || dataISO), dataISO).r === "I";
+}
+
+const rfRegTxt = reg => reg.r === "I" ? "isento" : reg.r === "F" ? fAliq(reg.a) : "tabela regressiva";
+
 const IOF_TAB = [ 96, 93, 90, 86, 83, 80, 76, 73, 70, 66, 63, 60, 56, 53, 50, 46, 43, 40, 36, 33, 30, 26, 23, 20, 16, 13, 10, 6, 3, 0 ];
 
 function iofPctRF(dias) {
@@ -2961,14 +3056,14 @@ function calcPosicaoEtfRF(asset, events, hojeArg, pxSerie) {
  };
 }
 
-function calcPosicaoRF(asset, events, idx, rfIrCfg, hojeISO, pxSerie, custCfg, isenSelic) {
+function calcPosicaoRF(asset, events, idx, rfIrCfg, hojeISO, pxSerie, custCfg, isenSelic, tribCfg) {
  if (ehEtfRF(asset)) return calcPosicaoEtfRF(asset, events, hojeISO, pxSerie);
  const cfg = {
   ind: asset && asset.rfInd || "CDI",
   pct: asset && asset.rfPct,
   taxa: asset && asset.rfTaxa
  };
- const isento = rfEhIsento(asset);
+ const regDe = (l, dt) => rfRegime(tribCfg, (asset || {}).rfTipo, rfDataEmis(asset, l.data), dt);
  const venc = asset && asset.rfVenc || "";
  const hoje = hojeISO || (() => {
   const d = new Date, p = n => String(n).padStart(2, "0");
@@ -3097,7 +3192,7 @@ function calcPosicaoRF(asset, events, idx, rfIrCfg, hojeISO, pxSerie, custCfg, i
    const dias = diasCorridos(l.data, dt);
    const pIof = rend > 0 ? iofPctRF(dias) : 0;
    const vIof = rend > 0 ? r2Excel(rend * pIof) : 0;
-   const aliq = isento ? 0 : aliqRF(irVigDt, dias);
+   const reg = regDe(l, dt), aliq = rfAliqReg(reg, irVigDt, dias);
    const vIr = rend > 0 ? r2Excel(Math.max(0, rend - vIof) * aliq) : 0;
    l.valR -= custo;
    l.qtdR -= q;
@@ -3121,6 +3216,7 @@ function calcPosicaoRF(asset, events, idx, rfIrCfg, hojeISO, pxSerie, custCfg, i
    l.dias = dias;
    l.pIof = pIof;
    l.aliq = aliq;
+   l.isento = reg.r === "I";
    curvaAcum += x.curva * frac;
    curvaBaixa += x.curva * frac;
    bTot += b;
@@ -3138,7 +3234,8 @@ function calcPosicaoRF(asset, events, idx, rfIrCfg, hojeISO, pxSerie, custCfg, i
     dias: dias,
     aliq: aliq,
     iof: vIof,
-    ir: vIr
+    ir: vIr,
+    isento: reg.r === "I"
    });
   }
   brutoResg += bTot;
@@ -3202,7 +3299,7 @@ function calcPosicaoRF(asset, events, idx, rfIrCfg, hojeISO, pxSerie, custCfg, i
    const dias = diasCorridos(l.data, fim);
    const pIof = rend > 0 ? iofPctRF(dias) : 0;
    const vIof = rend > 0 ? r2Excel(rend * pIof) : 0;
-   const aliq = isento ? 0 : aliqRF(irVigF, dias);
+   const reg = regDe(l, fim), aliq = rfAliqReg(reg, irVigF, dias);
    const vIr = rend > 0 ? r2Excel(Math.max(0, rend - vIof) * aliq) : 0;
    l.brutoA = b;
    l.rendA = rend;
@@ -3215,6 +3312,7 @@ function calcPosicaoRF(asset, events, idx, rfIrCfg, hojeISO, pxSerie, custCfg, i
    l.dias = dias;
    l.pIof = pIof;
    l.aliq = aliq;
+   l.isento = reg.r === "I";
    brutoAberto += b;
    iofAberto += vIof;
    irAberto += vIr;
@@ -3245,6 +3343,7 @@ function calcPosicaoRF(asset, events, idx, rfIrCfg, hojeISO, pxSerie, custCfg, i
   pIof: l.pIof,
   iof: l.iofR + l.iofA,
   aliq: l.aliq,
+  isento: !!l.isento,
   ir: l.irR + l.irA,
   liq: l.brutoR + l.brutoA - (l.iofR + l.iofA) - (l.irR + l.irA),
   qtdRest: l.qtdR,
@@ -3412,6 +3511,11 @@ function calcPosicaoRF(asset, events, idx, rfIrCfg, hojeISO, pxSerie, custCfg, i
   de: ipcaEst.meses[ym].de,
   v: ipcaEst.meses[ym].v
  }));
+ const ultL = detalhe.length ? detalhe[detalhe.length - 1] : null;
+ const regAtual = regDe(ultL || {
+  data: hoje
+ }, fim);
+ const isento = detalhe.length ? detalhe.every(l => l.isento) : regAtual.r === "I";
  return {
   aplicado: aplicado,
   bruto: bruto,
@@ -3423,6 +3527,7 @@ function calcPosicaoRF(asset, events, idx, rfIrCfg, hojeISO, pxSerie, custCfg, i
   venc: venc,
   vencido: vencido,
   encerrado: encerrado,
+  regAtual: regAtual,
   faltaIdx: faltaIdx,
   ipcaEst: ipcaEstUsado,
   lotes: detalhe,
@@ -3477,7 +3582,7 @@ function calcPosicaoRF(asset, events, idx, rfIrCfg, hojeISO, pxSerie, custCfg, i
   brutoAberto: r2Excel(brutoAberto),
   irAberto: r2Excel(irAberto),
   iofAberto: r2Excel(iofAberto),
-  aliqAtual: isento ? 0 : aliqRF(rfIrEm(rfIrCfg, fim), detalhe.length ? detalhe[detalhe.length - 1].dias : 0)
+  aliqAtual: rfAliqReg(regAtual, rfIrEm(rfIrCfg, fim), ultL ? ultL.dias : 0)
  };
 }
 
@@ -3490,7 +3595,7 @@ function mapaSelicMes(assets, state) {
  if (_memoSelic && _memoSelic.sig === sig && _memoSelic.idx === state.idx) return _memoSelic.map;
  const tot = {};
  alvos.forEach(a => {
-  const p = calcPosicaoRF(a, (state.events || {})[a.ticker], state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[a.ticker], state.rfCustCfg);
+  const p = calcPosicaoRF(a, (state.events || {})[a.ticker], state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[a.ticker], state.rfCustCfg, undefined, state.rfTribCfg);
   (p.custDet || []).forEach(m => {
    tot[m.ym] = (tot[m.ym] || 0) + (+m.valor || 0);
   });
@@ -3515,7 +3620,7 @@ function mamStatus(rfPos) {
  if (!rfPos.famTD) return {
   cor: "neutro",
   curto: "sempre na curva",
-  longo: "CDB, RDB, LC, LCI, LCA, LCD, CRI, CRA e debênture não têm preço público — a marcação obrigatória da ANBIMA não alcança emissão bancária. A curva é o valor pelo qual o papel é recomprado, então marcar faria o app divergir do seu extrato."
+  longo: "CDB, RDB, LC, LCI, LCA, LCD, LIG, CRI, CRA e debênture não têm preço público — a marcação obrigatória da ANBIMA não alcança emissão bancária. A curva é o valor pelo qual o papel é recomprado, então marcar faria o app divergir do seu extrato."
  };
  if (!(rfPos.qtdTotal > 0)) return {
   cor: "acao",
@@ -4865,6 +4970,7 @@ const INIT = {
  vendaIRAjuste: {},
  idx: IDX_SEED,
  rfIrCfg: RF_IR_SEED,
+ rfTribCfg: RF_TRIB_SEED,
  rfCustCfg: RF_CUST_SEED,
  irCfg: IR_CFG_SEED,
  divCfg: DIV_CFG_SEED,
@@ -5072,6 +5178,21 @@ function mesclaSeeds(saved, atual) {
    injetados.push("(códigos IRPF de RF: vigência 2021 → 2022)");
   }
  }
+ const MARCA_RFCOD_2027 = "__RFCOD_VIG_2027_v2190__";
+ if (rfCod && !jaAplicados.has(MARCA_RFCOD_2027)) {
+  const v24 = rfCod.find(v => v && v.de === "2024-01-01"), sem27 = COD_RF_SEED[COD_RF_SEED.length - 1];
+  if (v24 && !rfCod.some(v => v && String(v.de) >= "2027-01-01")) {
+   const ult = rfCod.slice().sort((x, y) => String(x.de).localeCompare(String(y.de))).pop();
+   rfCod = rfCod.concat([ {
+    ...sem27,
+    ...ult,
+    BD_EXIS: sem27.BD_EXIS,
+    RD_EXIS: sem27.RD_EXIS,
+    de: sem27.de
+   } ]);
+   injetados.push("(códigos IRPF de RF: vigência 2027, Lei 15.588)");
+  }
+ }
  const MARCA_LANCFUT = "__LANC_FUTURO_v53__";
  if (!jaAplicados.has(MARCA_LANCFUT)) {
   let n = 0;
@@ -5134,7 +5255,7 @@ function mesclaSeeds(saved, atual) {
   ...POS_INICIAL,
   ...saved.posIni || {}
  };
- const aplicados = new Set([ ...jaAplicados, MARCA_2019, MARCA_LIMPA_AGG, MARCA_PROV, MARCA_ETFGC, MARCA_CNPJ, MARCA_LANCFUT, MARCA_BBDC_QTD, MARCA_ALUG_LIM, MARCA_RFCOD_2022, ...Object.keys(SEED_EVENTS), ...Object.keys(SEED_PROVENTS), ...SEED.map(a => a.ticker) ]);
+ const aplicados = new Set([ ...jaAplicados, MARCA_2019, MARCA_LIMPA_AGG, MARCA_PROV, MARCA_ETFGC, MARCA_CNPJ, MARCA_LANCFUT, MARCA_BBDC_QTD, MARCA_ALUG_LIM, MARCA_RFCOD_2022, MARCA_RFCOD_2027, ...Object.keys(SEED_EVENTS), ...Object.keys(SEED_PROVENTS), ...SEED.map(a => a.ticker) ]);
  const nz = (a, b) => a !== undefined && a !== null && a !== "" ? a : b;
  const bhSalva = saved.baseHist && Object.keys(saved.baseHist).length ? saved.baseHist : null;
  const baseHist = bhSalva || (base && base.baseHist && Object.keys(base.baseHist).length ? base.baseHist : TICKER_HIST_SEED);
@@ -5206,6 +5327,7 @@ function mesclaSeeds(saved, atual) {
   provCfg: saved.provCfg && saved.provCfg.length ? saved.provCfg : PROV_CFG_SEED,
   codCfg: saved.codCfg && saved.codCfg.length ? saved.codCfg : COD_IRPF_SEED,
   rfCodCfg: rfCod && rfCod.length ? rfCod : COD_RF_SEED,
+  rfTribCfg: saved.rfTribCfg && saved.rfTribCfg.length ? saved.rfTribCfg : RF_TRIB_SEED,
   paisCfg: saved.paisCfg && saved.paisCfg.length ? saved.paisCfg : PAIS_SEED,
   classifCfg: classifDe({
    classifCfg: saved.classifCfg,
@@ -5445,7 +5567,8 @@ function reducer(s, a) {
      IPCA: {}
     },
     rfIrCfg: p.rfIrCfg && p.rfIrCfg.length ? p.rfIrCfg : RF_IR_SEED,
-    rfCustCfg: p.rfCustCfg && p.rfCustCfg.length ? p.rfCustCfg : RF_CUST_SEED
+    rfCustCfg: p.rfCustCfg && p.rfCustCfg.length ? p.rfCustCfg : RF_CUST_SEED,
+    rfTribCfg: p.rfTribCfg && p.rfTribCfg.length ? p.rfTribCfg : RF_TRIB_SEED
    };
   }
 
@@ -6534,6 +6657,31 @@ function reducer(s, a) {
    };
   }
 
+ case "SET_RFTRIB_VIG":
+  {
+   const p = a.p || {}, base = p.base === "R" ? "R" : "E";
+   if (!p.de || !Object.keys(p.tipos || {}).length) return s;
+   const arr = rfTribLista(s.rfTribCfg).filter(x => !(x.de === p.de && (x.base || "E") === base));
+   return {
+    ...s,
+    rfTribCfg: arr.concat([ {
+     de: p.de,
+     base: base,
+     lei: String(p.lei || "").trim(),
+     tipos: p.tipos
+    } ]).sort(_ordTrib)
+   };
+  }
+
+ case "DEL_RFTRIB_VIG":
+  {
+   if (a.de === RF_TRIB_SEED[0].de) return s;
+   return {
+    ...s,
+    rfTribCfg: rfTribLista(s.rfTribCfg).filter(x => !(x.de === a.de && (x.base || "E") === (a.base || "E")))
+   };
+  }
+
  case "SET_RFCUST_VIG":
   {
    const arr = [ ...s.rfCustCfg || RF_CUST_SEED ];
@@ -6629,7 +6777,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.18.1";
+const APP_VER = "v2.19.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -7702,7 +7850,7 @@ function derivaAtivo(asset, state) {
  if (asset.type === "RENDA_FIXA") {
   const evRf = (state.events || {})[asset.ticker] || [];
   if (!evRf.length) return asset;
-  const rf = calcPosicaoRF(asset, evRf, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[asset.ticker], state.rfCustCfg, mapaSelicMes(state.assets, state));
+  const rf = calcPosicaoRF(asset, evRf, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[asset.ticker], state.rfCustCfg, mapaSelicMes(state.assets, state), state.rfTribCfg);
   if (!(rf.aplicado > 0)) return asset;
   return {
    ...asset,
@@ -7782,7 +7930,7 @@ function derivaAtivo(asset, state) {
    };
   }
   if (asset.origem === "RENDA_FIXA") {
-   const rfX = calcPosicaoRF(asset, evX, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[tkX], state.rfCustCfg, mapaSelicMes(state.assets, state));
+   const rfX = calcPosicaoRF(asset, evX, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[tkX], state.rfCustCfg, mapaSelicMes(state.assets, state), state.rfTribCfg);
    if (!(rfX.aplicado > 0)) return asset;
    return {
     ...asset,
@@ -8509,7 +8657,7 @@ function posRfEmData(asset, state, dataISO) {
   aplic: 0,
   temEvento: false
  };
- const p = calcPosicaoRF(asset, ev, state.idx, state.rfIrCfg, dataISO, (state.pxHist || {})[asset.ticker], state.rfCustCfg, mapaSelicMes(state.assets, state));
+ const p = calcPosicaoRF(asset, ev, state.idx, state.rfIrCfg, dataISO, (state.pxHist || {})[asset.ticker], state.rfCustCfg, mapaSelicMes(state.assets, state), state.rfTribCfg);
  return {
   qty: +p.qtdRest || 0,
   aplic: r2Excel(+p.aplicRest || 0),
@@ -8517,7 +8665,7 @@ function posRfEmData(asset, state, dataISO) {
  };
 }
 
-const rfChaveDecl = (a, i, state) => [ a.rfDecl ? "g:" + a.rfDecl : "t:" + (a.id || a.ticker), String(a.rfTipo || "").trim(), String((i || {}).corretora || "").trim(), String((i || {}).cnpjCorr || "").trim(), _digCnpj(rfEmissor(a, state)) ].join("‖");
+const rfChaveDecl = (a, i, state, fim) => [ a.rfDecl ? "g:" + a.rfDecl : "t:" + (a.id || a.ticker), String(a.rfTipo || "").trim(), rfIsentoEm(a, state, fim) ? "is" : "te", String((i || {}).corretora || "").trim(), String((i || {}).cnpjCorr || "").trim(), _digCnpj(rfEmissor(a, state)) ].join("‖");
 
 function rfEmissor(a, state) {
  if (!a || ehTesouro(a.rfTipo)) return "";
@@ -8589,11 +8737,11 @@ function fichasBdRF(state, ano) {
   const ant = posRfEmData(a, state, fimAnt), atu = posRfEmData(a, state, fim);
   if (Math.abs(ant.aplic) <= .004 && Math.abs(atu.aplic) <= .004) return;
   const i = (state.irpf || {})[a.ticker] || {};
-  const gc = parseGrupoCod(codRfDoAtivo(a, state.rfCodCfg, fim));
+  const gc = parseGrupoCod(codRfDoAtivo(a, state.rfCodCfg, fim, rfIsentoEm(a, state, fim)));
   const pais = paisDoAtivo(a, i);
   const corr = String(i.corretora || "").trim();
   const cnpj = String(i.cnpjCorr || "").trim();
-  const decl = rfChaveDecl(a, i, state), k = [ decl, gc.grupo, gc.codigo, pais ].join("‖");
+  const decl = rfChaveDecl(a, i, state, fim), k = [ decl, gc.grupo, gc.codigo, pais ].join("‖");
   if (!gr.has(k)) gr.set(k, {
    decl: decl,
    emissor: rfEmissor(a, state),
@@ -8654,16 +8802,15 @@ function fichasRendRF(state, ano) {
   if (r.prejEtf) return;
   const a = (state.assets || []).filter(x => x.ticker === r.tk)[0] || {};
   const i = (state.irpf || {})[r.tk] || {};
-  const kk = RF_COD_K[String(a.rfTipo || "").trim()];
+  const isento = !!r.isento, kk = rfCodKey(a, isento);
   const cru = kk ? String(vig["RD_" + kk] || "").trim() : "";
   const semCod = !cru || cru === "N/A";
   const cod = semCod ? "" : parseGrupoCod(cru).codigo || cru;
-  const isento = rfEhIsento(a);
   const corr = String(i.corretora || "").trim(), cnpj = String(i.cnpjCorr || "").trim();
   const decl = rfChaveDecl({
    ...a,
    ticker: r.tk
-  }, i, state), k = [ decl, semCod ? "@SEM" : cod ].join("‖");
+  }, i, state, ano + "-12-31"), k = [ decl, semCod ? "@SEM" : cod ].join("‖");
   if (!gr.has(k)) gr.set(k, {
    decl: decl,
    codigo: cod,
@@ -8803,7 +8950,7 @@ function montaExtrato(state, asset, de, ate) {
  const taxas = state.taxas || DEF_TAXAS;
  const ehRF = cls === "RENDA_FIXA", ehAlug = cls === "ALUGUEL", ehEtfUS = cls === "ETF_US" || cls === "ETF_IR";
  const aceitaRest = cls === "ACAO" || cls === "FII";
- const rf = ehRF ? calcPosicaoRF(asset, eventos, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[tk], state.rfCustCfg, mapaSelicMes(state.assets, state)) : null;
+ const rf = ehRF ? calcPosicaoRF(asset, eventos, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[tk], state.rfCustCfg, mapaSelicMes(state.assets, state), state.rfTribCfg) : null;
  const ordHist = new Map((pos.hist || []).map((h, i) => [ h, i ]));
  const ops = ehRF ? [ ...eventos ].filter(e => dentro(e.data)).sort((a, b) => (b.data || "").localeCompare(a.data || "")) : [ ...pos.hist || [] ].sort((a, b) => (b.data || "").localeCompare(a.data || "") || (ordHist.get(b) || 0) - (ordHist.get(a) || 0)).filter(h => dentro(h.data));
  const provs = [ ...provReg ].filter(filtroListaProv(de, ate)).sort(ordPgtoDesc);
@@ -9447,7 +9594,7 @@ function buracosTd(state, a) {
  const apl = evs.filter(e => e && e.tipo === "A" && String(e.data || "").length >= 7).map(e => String(e.data)).sort();
  if (!apl.length) return [];
  let teto = a.rfVenc ? +a.rfVenc.slice(8, 10) > 1 ? ix(a.rfVenc) + 1 : ix(a.rfVenc) : null;
- const p = evs.some(e => e && e.tipo === "R") ? calcPosicaoRF(a, evs, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[a.ticker], state.rfCustCfg) : null;
+ const p = evs.some(e => e && e.tipo === "R") ? calcPosicaoRF(a, evs, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[a.ticker], state.rfCustCfg, undefined, state.rfTribCfg) : null;
  if (p && p.encerrado && p.fim) {
   const r = ix(String(p.fim)) + 1;
   teto = teto === null ? r : Math.min(teto, r);
@@ -9660,7 +9807,7 @@ const MAM_COR = {
 
 const MAM_LEGENDA = [ [ "ok", "Marcado a mercado", "o PU do mês da data de corte está gravado: valor = quantidade × PU" ], [ "acao", "Na curva, com ação possível", "falta o PU do mês, ou o aporte foi lançado em reais — dá para resolver" ], [ "neutro", "Na curva, e é o certo", "título vencido, resgate lançado ou papel sem preço público — não há o que fazer" ] ];
 
-const MAM_TAB = [ [ "Tesouro Selic · Reserva · Prefixado · IPCA+", "Mercado (PU)", "enquanto houver PU do mês da data de corte" ], [ "Tesouro Prefixado / IPCA+ c/ Juros Semestrais", "Mercado (PU)", "idem — o cupom entra à parte, e precisa estar lançado" ], [ "CDB · RDB · LC · LCI · LCA · LCD", "Curva", "sempre — não existe preço público" ], [ "CRI · CRA · Debênture · Outro", "Curva", "sempre — o app não estima preço de secundário" ] ];
+const MAM_TAB = [ [ "Tesouro Selic · Reserva · Prefixado · IPCA+", "Mercado (PU)", "enquanto houver PU do mês da data de corte" ], [ "Tesouro Prefixado / IPCA+ c/ Juros Semestrais", "Mercado (PU)", "idem — o cupom entra à parte, e precisa estar lançado" ], [ "CDB · RDB · LC · LCI · LCA · LCD · LIG", "Curva", "sempre — não existe preço público" ], [ "CRI · CRA · Debênture · Outro", "Curva", "sempre — o app não estima preço de secundário" ] ];
 
 const MAM_COND = [ [ "Sem resgate com valor informado", "O valor que você recebeu de fato tem precedência sobre qualquer preço estimado." ], [ "É título do Tesouro Direto", "Só o Tesouro tem PU público publicado todo dia útil." ], [ "Aplicações lançadas em quantidade × PU", "Sem quantidade não há como multiplicar pelo PU." ], [ "Existe PU gravado para o mês da data de corte", "A data de corte é: resgate lançado → senão o vencimento, se já passou → senão hoje." ] ];
 
@@ -9742,6 +9889,12 @@ function MamPainelClasse({list: list}) {
       </div>
     </div>
   </div>`;
+}
+
+function rfAporteErro(asset, evs, data, cfg) {
+ const reg = d => rfRegime(cfg, (asset || {}).rfTipo, rfDataEmis(asset, d), hojeISO()), n = reg(data);
+ const o = (evs || []).filter(e => e && e.tipo === "A" && e.data).map(e => reg(e.data)).find(x => x.r === "I" !== (n.r === "I"));
+ return !o ? "" : "As aplicações deste título têm IR: " + rfRegTxt(o) + ". Com data de " + fDate(data) + ", esta teria IR: " + rfRegTxt(n) + ".\n\n" + "São títulos diferentes: cadastre um título novo em + Novo.\n\n" + "Se for o mesmo papel, comprado de outro investidor, preencha antes “Emitido e integralizado em” no cadastro (✏️).";
 }
 
 function rfDataErro(dt, rotulo, primAporte, hoje) {
@@ -10190,7 +10343,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
  const isAluguel = asset.type === "ALUGUEL";
  const isRF = asset.type === "RENDA_FIXA" || isExt0 && org === "RENDA_FIXA";
  const rfAtivo = isRF && ehEtfRF(asset) ? (state.assets || []).find(x => x.id === asset.id) || asset : asset;
- const rfPos = isRF ? calcPosicaoRF(rfAtivo, events, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[asset.ticker], state.rfCustCfg, mapaSelicMes(state.assets, state)) : null;
+ const rfPos = isRF ? calcPosicaoRF(rfAtivo, events, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[asset.ticker], state.rfCustCfg, mapaSelicMes(state.assets, state), state.rfTribCfg) : null;
  const isEtfUS = asset.type === "ETF_US" || isExt0 && org === "ETF_US";
  const isEtfIR = asset.type === "ETF_IR" || isExt0 && org === "ETF_IR";
  const isAcaoBR = asset.type === "ACAO" || isExt0 && org === "ACAO";
@@ -11967,10 +12120,13 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
       Não é imposto — é tarifa, e não entra em Rendimentos na declaração.</p>` : null}
   </div>`;
  const irpfTabela = isAluguel ? irpfTabAlug : isRF ? irpfTabRF : isCripto ? null : isETF ? irpfTabDiv : irpfTabProv;
- const rfTribTxt = rfPos && rfPos.isento ? "título isento de IR" : "tabela regressiva vigente — hoje " + fAliq(rfPos ? rfPos.aliqAtual : 0) + " sobre o rendimento, retido na fonte no resgate";
+ const rfReg = rfPos && rfPos.regAtual || {
+  r: "T"
+ };
+ const rfTribTxt = rfPos && rfPos.isento ? "título isento de IR" : rfReg.r === "F" ? "alíquota única de " + fAliq(rfReg.a) + " sobre o rendimento, qualquer que seja o prazo, retida na fonte no resgate" : "tabela regressiva vigente — hoje " + fAliq(rfPos ? rfPos.aliqAtual : 0) + " sobre o rendimento, retido na fonte no resgate";
  const pcfg = provCfgEm(state.provCfg, hojeISO());
  const cod = codIrpfEm(state.codCfg, hojeISO());
- const codBD = codBensDireitos(asset, state.codCfg, hojeISO(), state.rfCodCfg);
+ const codBD = codBensDireitos(asset, state.codCfg, hojeISO(), state.rfCodCfg, rfPos && !rfPos.etf ? !!rfPos.isento : undefined);
  const ehRFcod = (asset.type === "EXTINTO" ? asset.origem || "" : asset.type) === "RENDA_FIXA";
  const caminhoCod = ehRFcod ? CAMINHO_COD_IRPF_RF : CAMINHO_COD_IRPF;
  const listaPais = paisLista(state);
@@ -12162,6 +12318,13 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
    window.alert("Informe o valor aplicado.");
    return;
   }
+  if (!rfTD && rfForm.tipo === "A") {
+   const e = rfAporteErro(asset, events.filter(x => x.id !== editRf), rfForm.data, state.rfTribCfg);
+   if (e) {
+    window.alert(e);
+    return;
+   }
+  }
   const temTotal = events.some(e => e.tipo === "R" && !e.parc && e.id !== editRf);
   if (rfEhResg && temTotal) {
    window.alert("Este título já tem um resgate TOTAL lançado, que encerrou a posição. Edite ou exclua o existente antes de lançar outro.");
@@ -12311,7 +12474,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     porque ali a tarifa está provisionada. A custódia não sai do resgate; sai do saldo.
   </p>` : null;
  const rfCondicao = rfPos ? html`<p className="text-[11px] text-slate-500 mb-3">
-    ${rfRotTx}${rfPos.isento ? " · isento de IR" : ""} · vencimento ${asset.rfVenc ? fDate(asset.rfVenc) : "não informado"} ·
+    ${rfRotTx}${rfPos.isento ? " · isento de IR" : rfReg.r === "F" ? " · IR de " + fAliq(rfReg.a) : ""}${asset.rfEmis ? " · emitido em " + fDate(asset.rfEmis) : ""} · vencimento ${asset.rfVenc ? fDate(asset.rfVenc) : "não informado"} ·
     cálculo até ${fDate(rfPos.fim)}${rfPos.temMaM ? " · marcado a mercado" : ""}
   </p>` : null;
  const rfMamGuia = rfPos ? html`<${MamGuia} rfPos=${rfPos} asset=${asset}/>` : null;
@@ -13095,7 +13258,7 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     ${tab === "irpf" ? html`<div className="space-y-3">
       <p className="text-xs text-slate-400">Informações para a Declaração de Imposto de Renda (IRPF)</p>
       ${ehRFcod ? html`<${RenomeiaTicker} asset=${asset} ativos=${state.assets} dispatch=${dispatch} onClose=${onClose}/>` : null}
-      ${ehRFcod && !ehEtfRF(asset) ? html`<${DeclaraJunto} asset=${asset} ativos=${state.assets} cands=${declCandidatos(asset, state.assets, state.irpf)} dispatch=${dispatch}/>` : null}
+      ${ehRFcod && !ehEtfRF(asset) ? html`<${DeclaraJunto} asset=${asset} ativos=${state.assets} cands=${declCandidatos(asset, state.assets, state.irpf, rfMesmaNat(state, rfIsentoEm(asset, state, hojeISO())))} dispatch=${dispatch}/>` : null}
       <div className="grid grid-cols-2 gap-3">
         ${ehRFcod ? campoIrpf("Nome do Ativo", html`<${NomeRF} asset=${asset} ativos=${state.assets} dispatch=${dispatch} cls=${INP}/>`) : campoIrpf("Nome do Ativo", html`<input className=${INP} value=${irpfData.nome || asset.name || ""} onInput=${e => dispatch({
   type: "UPD_IRPF",
@@ -13273,12 +13436,12 @@ function declPares(asset, assets) {
  return asset && asset.rfDecl ? (assets || []).filter(x => x && x.id !== asset.id && x.rfDecl === asset.rfDecl && clsEfetiva(x) === "RENDA_FIXA") : [];
 }
 
-function declCandidatos(asset, assets, irpf) {
+function declCandidatos(asset, assets, irpf, mesmaNat) {
  if (ehEtfRF(asset)) return [];
  const co = _corrDecl(irpf, asset.ticker), tp = String(asset.rfTipo || "").trim();
  const em = tk => _digCnpj(((irpf || {})[tk] || {}).cnpj), e0 = ehTesouro(tp) ? "" : em(asset.ticker);
  const casa = (p, q) => !p || !q || p === q;
- return (assets || []).filter(x => x && x.id !== asset.id && clsEfetiva(x) === "RENDA_FIXA" && String(x.rfTipo || "").trim() === tp && casa(co, _corrDecl(irpf, x.ticker)) && casa(e0, em(x.ticker)));
+ return (assets || []).filter(x => x && x.id !== asset.id && clsEfetiva(x) === "RENDA_FIXA" && String(x.rfTipo || "").trim() === tp && casa(co, _corrDecl(irpf, x.ticker)) && casa(e0, em(x.ticker)) && (!mesmaNat || mesmaNat(x)));
 }
 
 function declOpcoes(cands) {
@@ -13324,7 +13487,7 @@ function ligaDecl(s, id, com) {
   ...s,
   assets: sai(s.assets)
  } : s;
- const alvo = declCandidatos(at, s.assets, s.irpf).find(x => x.id === com);
+ const alvo = declCandidatos(at, s.assets, s.irpf, rfMesmaNat(s, rfIsentoEm(at, s, hojeISO()))).find(x => x.id === com);
  if (!alvo || at.rfDecl && alvo.rfDecl === at.rfDecl) return s;
  const g = alvo.rfDecl || novoId("g");
  const assets = (at.rfDecl ? sai(s.assets) : s.assets).map(x => x.id === id || x.id === com ? {
@@ -13374,6 +13537,8 @@ function NomeRF({asset: asset, ativos: ativos, dispatch: dispatch, cls: cls}) {
  }}/>`;
 }
 
+const rfMesmaNat = (state, isento) => x => rfIsentoEm(x, state, hojeISO()) === isento;
+
 const TXT_DECL = "Para o mesmo título com outro vencimento, que o informe do banco traz somado. Junta só no relatório do IRPF; na carteira continuam separados.";
 
 function DeclaraJunto({asset: asset, ativos: ativos, cands: cands, dispatch: dispatch}) {
@@ -13397,8 +13562,8 @@ function DeclaraJunto({asset: asset, ativos: ativos, cands: cands, dispatch: dis
       ${outras.map(o => html`<option key=${o.id} value=${o.id}>${declRotulo(o)}</option>`)}
     </select>
     ${pares.length ? html`<p>Saem juntos no relatório (${juntos.length}): <b>${juntos.map(x => x.ticker).join(", ")}</b></p>` : null}
-    ${fora.length ? html`<p className="font-bold text-amber-600">⚠️ ${fora.map(x => x.ticker).join(", ")}: tipo, corretora ou CNPJ do emissor diferente. No relatório sai separado.</p>` : null}
-    <p>${(cands || []).length || pares.length ? TXT_DECL : "Nenhum outro título do mesmo tipo, corretora e emissor: sai sozinho na declaração."}</p>
+    ${fora.length ? html`<p className="font-bold text-amber-600">⚠️ ${fora.map(x => x.ticker).join(", ")}: tipo, corretora, CNPJ do emissor ou tributação diferente. No relatório sai separado.</p>` : null}
+    <p>${(cands || []).length || pares.length ? TXT_DECL : "Nenhum outro título do mesmo tipo, corretora, emissor e tributação: sai sozinho na declaração."}</p>
   </${CaixaAviso}>`;
 }
 
@@ -13453,6 +13618,7 @@ function avisoNovoRF(onOk, cor) {
       <p className="font-bold text-slate-800">🏦 ${naoTesouro}</p>
       <p><b>Mesma taxa e vencimento</b> → aporte no título existente.</p>
       <p><b>Taxa ou vencimento diferente</b> → outro contrato: cadastre um título novo.</p>
+      <p><b>LCI, LCA, LIG, CRI ou CRA de 2027 em diante</b> → também título novo: a tributação muda pela data de emissão.</p>
     </div>
     <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-1">
       <p className="font-bold text-slate-800">📊 ETF de Renda Fixa (B5P211, IMAB11…)</p>
@@ -13469,7 +13635,7 @@ function avisoNovoRF(onOk, cor) {
   </div>`;
 }
 
-function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCancel: onCancel, hasOps: hasOps, paises: paises, classif: classif, ativos: ativos}) {
+function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCancel: onCancel, hasOps: hasOps, paises: paises, classif: classif, ativos: ativos, state: state}) {
  const [f, setF] = useState(init ? {
   ...init,
   limRisco: init.limRisco ? +(init.limRisco * 100).toFixed(2) : ""
@@ -13494,6 +13660,7 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
   rfVenc: "",
   rfTipo: "CDB",
   rfIsento: false,
+  rfEmis: "",
   valor: "",
   pu: "",
   pais: "",
@@ -13565,11 +13732,20 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
    ...p,
    rfJunto: undefined,
    rfTipo: v,
-   rfIsento: !!RF_ISENTOS[v],
    rfInd: sug || p.rfInd
   }));
  };
  const ehEtfF = isRF && ehEtfRF(f.rfTipo);
+ const tribF = (state || {}).rfTribCfg, pedeEmis = isRF && !ehEtfF && rfPedeEmissao(tribF, f.rfTipo);
+ const primF = isNew ? f.data : (((state || {}).events || {})[init.ticker] || []).filter(e => e && e.tipo === "A" && e.data).map(e => e.data).sort()[0] || "";
+ const regF = rfRegime(tribF, f.rfTipo, rfDataEmis({
+  rfEmis: pedeEmis ? f.rfEmis : ""
+ }, primF) || hojeISO(), hojeISO());
+ const emisFld = pedeEmis ? html`<div>
+        <label className="block text-xs font-semibold text-slate-400 mb-1 uppercase tracking-wide">Emitido e integralizado em</label>
+        <input type="date" max="9999-12-31" className=${I} value=${f.rfEmis || ""} onInput=${e => s("rfEmis", e.target.value)}/>
+        <p className="text-[11px] text-slate-400 mt-1">Só para título comprado de outro investidor. Em branco, vale a data da aplicação. Se as duas datas forem diferentes, use a mais recente.</p>
+      </div>` : null;
  const rfCampos = ehEtfF ? html`<div className="border border-indigo-100 bg-indigo-50/40 rounded-xl p-3 space-y-3">
       <p className="text-[11px] font-bold text-indigo-500 uppercase tracking-wide">Condições do ETF</p>
       <div className="grid grid-cols-2 gap-3">
@@ -13613,15 +13789,17 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
           <input type="date" max="9999-12-31" className=${I} value=${f.rfVenc} onInput=${e => s("rfVenc", e.target.value)}/>
         </div>
       </div>
+      ${emisFld}
       ${(() => {
-  const is = !!RF_ISENTOS[String(f.rfTipo || "").trim()];
+  const is = regF.r === "I";
   return html`<div className=${"flex items-start gap-2 text-xs rounded-lg px-2.5 py-2 border " + (is ? "bg-emerald-50 border-emerald-100 text-emerald-800" : "bg-slate-50 border-slate-200 text-slate-600")}>
           <span className="flex-shrink-0">${is ? "🟢" : "🔵"}</span>
-          <span>${is ? html`<${Fragment}><b>Isento de IR.</b> O rendimento deste tipo de título
-              não sofre retenção e vai para <b>Rendimentos Isentos e Não Tributáveis</b>.<//>` : html`<${Fragment}><b>Tributado na fonte.</b> O IR é retido no resgate pela tabela
+          <span>${is ? html`<${Fragment}><b>Isento de IR.</b> O rendimento deste título
+              não sofre retenção e vai para <b>Rendimentos Isentos e Não Tributáveis</b>.<//>` : regF.r === "F" ? html`<${Fragment}><b>IR de ${fAliq(regF.a)} na fonte.</b> Alíquota única sobre o rendimento, qualquer
+              que seja o prazo. O rendimento vai para <b>Tributação Exclusiva/Definitiva</b>.<//>` : html`<${Fragment}><b>Tributado na fonte.</b> O IR é retido no resgate pela tabela
               regressiva e o rendimento vai para <b>Tributação Exclusiva/Definitiva</b>.<//>`}
-            ${" "}Decidido pelo <b>tipo do título</b>, não é editável — mudança de legislação
-            entra por versão nova do app.</span>
+            ${" "}Decidido pelo <b>tipo do título</b>${pedeEmis ? html` e pela <b>data de emissão</b>` : null}, conforme${" "}
+            Configurações › ${MENU_TRIB_RF}.</span>
         </div>`;
  })()}
     </div>` : "";
@@ -13630,8 +13808,8 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
   id: "",
   ticker: "",
   rfTipo: f.rfTipo
- }, ativos, null) : [];
- const sugDecl = candDecl.length ? declSugestao(f, ativos) : null;
+ }, ativos, null, state ? rfMesmaNat(state, regF.r === "I") : null) : [];
+ const sugDecl = candDecl.length ? declSugestao(f, candDecl) : null;
  const opDecl = declOpcoes(candDecl), ehSug = o => !!sugDecl && (o.id === sugDecl.id || !!sugDecl.rfDecl && o.base.rfDecl === sugDecl.rfDecl);
  const opOrd = opDecl.filter(ehSug).concat(opDecl.filter(o => !ehSug(o)));
  const juntoOk = opDecl.some(o => o.id === f.rfJunto) ? f.rfJunto : "";
@@ -13741,6 +13919,18 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
   }
   if (isNew && barraAno([ [ f.data, isRF ? "Data da aplicação" : "Data da compra" ] ])) return;
   if (isRF && !ehEtfF && barraAno([ [ f.rfVenc, "Vencimento" ] ], 0, VENC_ANOS_A_FRENTE)) return;
+  if (pedeEmis && f.rfEmis) {
+   if (barraAno([ [ f.rfEmis, "Emitido e integralizado em" ] ])) return;
+   const lim = primF || hojeISO();
+   if (f.rfEmis > lim) {
+    alert("“Emitido e integralizado em” não pode ser depois da " + (primF ? "primeira aplicação (" + fDate(primF) + ")" : "data de hoje") + ".");
+    return;
+   }
+   if (f.rfVenc && f.rfVenc <= f.rfEmis) {
+    alert("O vencimento deve ser posterior à emissão.");
+    return;
+   }
+  }
   const lim = temLimite ? f.limRisco === "" ? 0 : +f.limRisco : 0;
   if (lim < 0 || lim > 100) {
    alert("Limite de risco deve estar entre 0 e 100 (%).");
@@ -13762,7 +13952,8 @@ function AssetForm({init: init, defType: defType = "ACAO", onSave: onSave, onCan
     rfTaxa: +f.rfTaxa || 0,
     rfVenc: f.rfVenc || "",
     rfTipo: f.rfTipo || "",
-    rfIsento: !!RF_ISENTOS[String(f.rfTipo || "").trim()]
+    rfEmis: pedeEmis ? f.rfEmis || "" : "",
+    rfIsento: !ehEtfF && regF.r === "I"
    };
    if (ehEtfF && isNew) {
     if (!(+f.etfAliq > 0)) {
@@ -14332,7 +14523,7 @@ function regeneraBase(state) {
    if (pvRf.length) pv[tk] = montaProvMap(pvRf, Y_HIST_START, Y_HIST_END);
    const evRf = (state.events || {})[tk] || [];
    if (!evRf.length) return;
-   const rf = calcPosicaoRF(a, evRf, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[tk], state.rfCustCfg, mapaSelicMes(state.assets, state));
+   const rf = calcPosicaoRF(a, evRf, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[tk], state.rfCustCfg, mapaSelicMes(state.assets, state), state.rfTribCfg);
    if (!(rf.aplicado > 0) || !rf.serie.length) return;
    const ymIdx = ym => (+ym.slice(0, 4) - 2019) * 12 + (+ym.slice(5, 7) - 1);
    const qm = {}, pmm = {}, vfm = {};
@@ -16223,7 +16414,7 @@ function AssetTable({type: assetType, state: state, dispatch: dispatch, excluir:
     <${Modal} open=${!!modal} onClose=${() => setModal(null)}
       title=${modal === "infoRF" ? "Novo título de " + T.label : modal === "add" ? "Adicionar " + T.label : "Editar · " + (modal?.ticker || "")}>
       ${modal === "infoRF" ? avisoNovoRF(() => setModal("add"), T.color) : null}
-      ${modal && modal !== "infoRF" && html`<${AssetForm} init=${modal === "add" ? null : modal} defType=${assetType} paises=${paisLista(state)} classif=${classifDe(state)} ativos=${state.assets}
+      ${modal && modal !== "infoRF" && html`<${AssetForm} init=${modal === "add" ? null : modal} defType=${assetType} paises=${paisLista(state)} classif=${classifDe(state)} ativos=${state.assets} state=${state}
         onSave=${data => {
   dispatch({
    type: modal === "add" ? "ADD_ASSET" : "UPD_ASSET",
@@ -18590,6 +18781,34 @@ const b14754 = t => html`<b>${t}</b>`;
 
 const negE = v => v ? -v : 0;
 
+function rfPorNatureza(fatias, b, isentoTit) {
+ const f = fatias || [], um = {
+  custo: b.custo,
+  bruto: b.bruto,
+  rend: b.rend,
+  ir: b.ir,
+  iof: b.iof,
+  liq: b.liquidoCx
+ };
+ const is = f.filter(x => x.isento), te = f.filter(x => !x.isento);
+ if (!is.length || !te.length) return [ {
+  ...um,
+  isento: f.length ? !!is.length : isentoTit
+ } ];
+ const soma = k => r2Excel(is.reduce((t, x) => t + (+x[k] || 0), 0)), A = {
+  isento: true
+ }, B = {
+  isento: false
+ };
+ [ "custo", "bruto", "rend", "ir", "iof" ].forEach(k => {
+  A[k] = soma(k);
+  B[k] = r2Excel(um[k] - A[k]);
+ });
+ A.liq = r2Excel(A.bruto - A.ir - A.iof);
+ B.liq = r2Excel(um.liq - A.liq);
+ return [ A, B ];
+}
+
 function resgatesRFdoAno(state, ano) {
  const out = [];
  (state.assets || []).forEach(a => {
@@ -18597,32 +18816,32 @@ function resgatesRFdoAno(state, ano) {
   if (!ehRF) return;
   const ev = (state.events || {})[a.ticker] || [];
   if (!ev.length) return;
-  const p = calcPosicaoRF(a, ev, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[a.ticker], state.rfCustCfg, mapaSelicMes(state.assets, state));
+  const p = calcPosicaoRF(a, ev, state.idx, state.rfIrCfg, hojeISO(), (state.pxHist || {})[a.ticker], state.rfCustCfg, mapaSelicMes(state.assets, state), state.rfTribCfg);
   const bx = (p.baixas || []).filter(b => String(b.data || "").slice(0, 4) === String(ano));
-  bx.forEach((b, i) => {
+  bx.forEach((b, i) => rfPorNatureza(b.fatias, b, !!p.isento).forEach((q, n) => {
    out.push({
     tk: a.ticker,
-    id: a.ticker + "·" + (b.id || i),
+    id: a.ticker + "·" + (b.id || i) + (n ? "·" + n : ""),
     nome: a.name || a.ticker,
     data: b.data,
     tipo: a.rfTipo || "",
     parcial: !!b.parcial,
-    aplicado: b.custo,
-    bruto: b.bruto,
-    rend: b.rend,
-    ir: b.ir,
-    iof: b.iof,
-    cust: b.custodia,
-    liq: b.liquidoCx,
-    isento: !!p.isento,
+    aplicado: q.custo,
+    bruto: q.bruto,
+    rend: q.rend,
+    ir: q.ir,
+    iof: q.iof,
+    cust: n ? 0 : b.custodia,
+    liq: q.liq,
+    isento: q.isento,
     encerrado: true,
     ...p.etf ? {
      etf: true,
      prejEtf: b.rend < 0
     } : {},
-    rendLiq: r2Excel((+b.rend || 0) - (+b.ir || 0) - (+b.iof || 0))
+    rendLiq: r2Excel((+q.rend || 0) - (+q.ir || 0) - (+q.iof || 0))
    });
-  });
+  }));
   if (!bx.length && !p.encerrado && p.vencido && String(p.fim || "").slice(0, 4) === String(ano)) {
    out.push({
     tk: a.ticker,
@@ -18701,7 +18920,7 @@ function IRClasseRF({state: state, ano: ano, aberta: aberta, onToggle: onToggle}
         <p>Por isso o prejuízo de Renda Fixa <b>não compensa</b> com lucro de ações, FIIs ou
         ETFs — são regimes separados, e misturá-los na apuração seria erro de declaração.</p>
         <p>Na declaração anual: o rendimento vai em <b>Rendimentos Sujeitos à Tributação
-        Exclusiva/Definitiva</b>, código <b>06</b>, e o saldo em 31/12 em <b>Bens e
+        Exclusiva/Definitiva</b>, código <b>06</b> (título isento: <b>Rendimentos Isentos</b>), e o saldo em 31/12 em <b>Bens e
         Direitos</b>. Use sempre o <b>informe da instituição</b> como valor oficial — o
         quadro abaixo serve para conferir.</p>
       </div>
@@ -23770,6 +23989,174 @@ function ProvBrBox({faixas: faixas, onSalvar: onSalvar, onExcluir: onExcluir, ab
   <//>`;
 }
 
+const TRIB_OPS = [ [ "", "— não muda —" ], [ "I", "Isento" ], [ "F", "Alíquota única" ], [ "T", "Tabela regressiva" ] ];
+
+const TRIB_BASES = [ [ "E", "Títulos emitidos a partir da data (os antigos ficam como estão)" ], [ "R", "Todo resgate a partir da data (inclui os títulos antigos)" ] ];
+
+const RF_TIPOS_TRIB = RF_TIPOS.filter(t => !ehEtfRF(t));
+
+const _pTrib = a => ((+a || 0) * 100).toLocaleString("pt-BR", {
+ maximumFractionDigits: 4
+});
+
+function tribResumo(v) {
+ const g = new Map;
+ RF_TIPOS_TRIB.forEach(t => {
+  const x = ((v || {}).tipos || {})[RF_COD_K[t]];
+  if (!x) return;
+  const k = x.r === "F" ? _pTrib(x.a) + "% (alíquota única)" : x.r === "I" ? "isento" : "tabela regressiva";
+  if (!g.has(k)) g.set(k, []);
+  g.get(k).push(t);
+ });
+ return [ ...g.entries() ].map(([k, ts]) => ({
+  regime: k,
+  tipos: ts
+ }));
+}
+
+function RfTribBox({cfg: cfg, onSalvar: onSalvar, onExcluir: onExcluir, aberto: aberto, onToggle: onToggle}) {
+ const lista = rfTribLista(cfg).reverse(), origem = RF_TRIB_SEED[0].de;
+ const [de, setDe] = useState(""), [base, setBase] = useState("E"), [lei, setLei] = useState("");
+ const [cel, setCel] = useState({}), [ok, setOk] = useState(false);
+ const I = "border border-slate-200 rounded-lg px-2 py-1.5 text-sm bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-300";
+ const num = t => parseFloat(String(t == null ? "" : t).replace(/\s/g, "").replace(",", "."));
+ const muda = (k, p) => setCel(c => ({
+  ...c,
+  [k]: {
+   ...c[k] || {
+    r: "",
+    a: ""
+   },
+   ...p
+  }
+ }));
+ const carrega = v => {
+  setDe(v.de);
+  setBase(v.base || "E");
+  setLei(v.lei || "");
+  setCel(Object.keys(v.tipos || {}).reduce((o, k) => {
+   const x = v.tipos[k];
+   o[k] = {
+    r: x.r,
+    a: x.r === "F" ? _pTrib(x.a) : ""
+   };
+   return o;
+  }, {}));
+ };
+ const limpa = () => {
+  setDe("");
+  setBase("E");
+  setLei("");
+  setCel({});
+ };
+ const salvar = () => {
+  if (!de) {
+   window.alert("Informe a data a partir da qual a regra vale.");
+   return;
+  }
+  if (barraAno([ [ de, "Vigência" ] ], VIG_ANO_MIN)) return;
+  if (de < origem) {
+   window.alert("A data não pode ser anterior à regra de origem (" + fDate(origem) + ").");
+   return;
+  }
+  const tipos = {}, ruim = [];
+  RF_TIPOS_TRIB.forEach(t => {
+   const k = RF_COD_K[t], x = cel[k];
+   if (!x || !x.r) return;
+   if (x.r !== "F") {
+    tipos[k] = {
+     r: x.r
+    };
+    return;
+   }
+   const n = num(x.a);
+   if (!(n > 0 && n <= 100)) ruim.push(t); else tipos[k] = {
+    r: "F",
+    a: Math.round(n * 1e4) / 1e6
+   };
+  });
+  if (ruim.length) {
+   window.alert("Informe a alíquota (entre 0 e 100%) de: " + ruim.join(", ") + ".");
+   return;
+  }
+  if (!Object.keys(tipos).length) {
+   window.alert("Escolha ao menos um tipo que muda nesta data.");
+   return;
+  }
+  if (de === origem && RF_TIPOS_TRIB.some(t => !tipos[RF_COD_K[t]])) {
+   window.alert("A regra de origem precisa dizer a tributação de todos os tipos.");
+   return;
+  }
+  if (base === "R" && !window.confirm("Esta regra vale para TODO resgate a partir de " + fDate(de) + ", inclusive de títulos antigos. Se a lei preserva os antigos, use “Títulos emitidos a partir da data”.\n\nGravar assim mesmo?")) return;
+  onSalvar({
+   de: de,
+   base: base,
+   lei: lei,
+   tipos: tipos
+  });
+  limpa();
+  setOk(true);
+  setTimeout(() => setOk(false), 2200);
+ };
+ const linhas = RF_TIPOS_TRIB.map(t => {
+  const k = RF_COD_K[t], x = cel[k] || {
+   r: "",
+   a: ""
+  };
+  return html`<tr key=${k} className="border-b border-slate-50">
+      <td className="px-2 py-1.5 text-xs font-semibold text-slate-600">${t}</td>
+      <td className="px-2 py-1.5"><select className=${I + " w-full"} value=${x.r} onChange=${e => muda(k, {
+   r: e.target.value
+  })}>
+        ${TRIB_OPS.map(([v, l]) => html`<option key=${v} value=${v}>${l}</option>`)}</select></td>
+      <td className="px-2 py-1.5" style=${{
+   width: "100px"
+  }}>${x.r === "F" ? html`<input type="text" inputMode="decimal" className=${I + " w-full text-right"} value=${x.a}
+        placeholder="%" onInput=${e => muda(k, {
+   a: e.target.value
+  })}/>` : null}</td>
+    </tr>`;
+ });
+ const hist = lista.map(v => html`<tr key=${v.de + (v.base || "E")} className="border-b border-slate-50">
+      <td className="px-3 py-1.5 font-semibold text-slate-600 whitespace-nowrap align-top">${fDate(v.de)}</td>
+      <td className="px-2 py-1.5 text-slate-500 text-[11px] space-y-1">
+        <p className="font-bold">${v.lei || "Sem lei informada"}${v.de === origem ? "" : v.base === "R" ? " · todo resgate a partir da data" : " · títulos emitidos a partir da data"}</p>
+        ${tribResumo(v).map(g => html`<p key=${g.regime}><b>${g.regime}</b>: ${g.tipos.join(", ")}</p>`)}</td>
+      <td className="px-2 py-1.5 text-right whitespace-nowrap align-top">
+        <button onClick=${() => carrega(v)} title="Carregar nos campos acima" className="text-slate-300 hover:text-blue-600 px-1">✎</button>
+        ${v.de === origem ? null : html`<button onClick=${() => onExcluir(v)} title="Excluir esta vigência" className="text-slate-200 hover:text-red-500 px-1">✕</button>`}
+      </td></tr>`);
+ return html`<${Card} className="p-5 space-y-3">
+    <h3 className="font-bold text-slate-700 flex items-center gap-2 cursor-pointer select-none" onClick=${onToggle}>
+      <span className="w-7 h-7 bg-emerald-100 rounded-lg flex items-center justify-center text-sm">⚖️</span>
+      ${MENU_TRIB_RF}
+      ${ok ? html`<span className="text-[11px] font-bold text-emerald-600">✓ salvo</span>` : null}
+      <span className="ml-auto text-xs text-slate-400 font-normal flex-shrink-0">${aberto ? "▼" : "▶"}</span>
+    </h3>
+    ${!aberto ? null : html`<div className="space-y-3">
+      <p className="text-xs text-slate-400 leading-relaxed">Diz quais títulos são isentos, quais pagam alíquota única e quais seguem a tabela regressiva. Mudou a lei: informe a data, marque <b>só os tipos que mudam</b> e salve. O ETF de Renda Fixa não entra aqui: a alíquota dele fica no cadastro do ETF.</p>
+      <div className="border border-slate-100 rounded-xl overflow-hidden">
+        <div className="bg-slate-50 px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wide">Vigências</div>
+        <table className="w-full text-xs"><tbody>${hist}</tbody></table>
+      </div>
+      <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Nova vigência</p>
+      <div className="grid grid-cols-2 gap-3">
+        <div><label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wide mb-1">A partir de</label>
+          <input type="date" max="9999-12-31" className=${I + " w-full"} value=${de} onInput=${e => setDe(e.target.value)}/></div>
+        <div><label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wide mb-1">Lei (opcional)</label>
+          <input className=${I + " w-full"} value=${lei} onInput=${e => setLei(e.target.value)} placeholder="Ex: Lei 15.588/2026"/></div>
+      </div>
+      <div><label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wide mb-1">Vale para</label>
+        <select className=${I + " w-full"} value=${base} onChange=${e => setBase(e.target.value)}>
+          ${TRIB_BASES.map(([v, l]) => html`<option key=${v} value=${v}>${l}</option>`)}</select></div>
+      <div className="border border-slate-100 rounded-xl overflow-hidden">
+        <table className="w-full text-xs"><tbody>${linhas}</tbody></table>
+      </div>
+      <button onClick=${salvar} className="w-full py-2.5 rounded-xl text-sm font-bold bg-blue-600 text-white hover:bg-blue-700">Salvar vigência</button>
+    </div>`}
+  </${Card}>`;
+}
+
 function RfIrBox({faixas: faixas, onSalvar: onSalvar, onExcluir: onExcluir, aberto: aberto, onToggle: onToggle}) {
  const hoje = hojeISO();
  const lista = [ ...faixas || [] ].sort((a, b) => (b.de || "").localeCompare(a.de || ""));
@@ -23873,7 +24260,7 @@ function RfIrBox({faixas: faixas, onSalvar: onSalvar, onExcluir: onExcluir, aber
     <p className="text-xs text-slate-400 leading-relaxed">
       Lei 11.033/2004. A alíquota é definida pelos <b>dias corridos entre cada aplicação e o resgate</b> —
       cada aporte tem o seu próprio relógio. Incide só sobre o rendimento, nunca sobre o principal.
-      Títulos marcados como <b>isentos</b> no cadastro (LCI, LCA, CRI, CRA, debênture incentivada) ignoram esta tabela.
+      Vale só para os tipos em <b>Tabela regressiva</b> no menu ${MENU_TRIB_RF}, logo abaixo.
     </p>
     <div className="border border-slate-100 rounded-xl overflow-hidden">
       <table className="w-full text-xs"><tbody>${linhasEd}</tbody></table>
@@ -24195,6 +24582,20 @@ function ConfigPage({state: state, dispatch: dispatch, excluir: excluir, setExcl
   if (window.confirm("Excluir a vigência de " + de + "?")) dispatch({
    type: "DEL_RFIR_VIG",
    de: de
+  });
+ }}/>
+
+    <${RfTribBox} cfg=${state.rfTribCfg}
+      aberto=${!!sec.rftrib} onToggle=${abre("rftrib")}
+      onSalvar=${p => dispatch({
+  type: "SET_RFTRIB_VIG",
+  p: p
+ })}
+      onExcluir=${v => {
+  if (window.confirm("Excluir a vigência de " + fDate(v.de) + "?")) dispatch({
+   type: "DEL_RFTRIB_VIG",
+   de: v.de,
+   base: v.base || "E"
   });
  }}/>
 
@@ -24550,7 +24951,7 @@ function TravaBox({aberto: aberto, onToggle: onToggle}) {
   </${Card}>`;
 }
 
-const APP_DATA = "29/12/2026";
+const APP_DATA = "30/12/2026";
 
 function SobreBox({aberto: aberto, onToggle: onToggle}) {
  const sis = useSistema();
