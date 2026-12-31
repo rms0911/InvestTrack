@@ -6777,7 +6777,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.19.0";
+const APP_VER = "v2.19.1";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -12172,8 +12172,8 @@ function EventsModal({open: open, onClose: onClose, asset: asset, state: state, 
     ${linhaRest("do fundo")}
     <p>• ${b("Leilão de fração:")} É venda — soma com as demais vendas de FIIs e entra em Renda Variável com DARF de ${b(fAliq(gcFII.aliq))} conforme descrito no menu ${b("Vendas IRPF")}.</p>
     <p className="font-bold uppercase tracking-wide pt-1">Condição:</p>
-    <p>• ${b(COND_AV + ":")} Para pagamentos declarados e pagos no ano vigente.</p>
-    ${linhaLancFut("Rendimento")}
+    <p>• ${b(COND_AV + ":")} Para proventos com a Data Com já alcançada, ${b("mesmo que o pagamento seja no ano seguinte")}. Entra no histórico e no IRPF pelo ano da ${b("data de pagamento")}: Data Com em 30/12 e pagamento em 15/01 contam em janeiro do ano novo.</p>
+    <p>• ${b(LANC_FUTURO + ":")} Usado até a ${b("Data Com")} chegar, ou quando ainda ${b("NÃO")} há todas as informações (${b("Qntd, Valor, Data")}). Depois da Data Com, mude para ${b(COND_AV)}. FII não usa a condição ${b('"Em Trânsito"')}.</p>
   <//>`;
  const avisoCripto = html`<${CaixaAviso} titulo="📋 Como declarar — Cripto">
     <p>• ${b("Bens e Direitos:")} ${bc("BD_CRIPTO")} — declarar pelo custo de aquisição em R$, não pelo valor de mercado.</p>
@@ -24951,7 +24951,7 @@ function TravaBox({aberto: aberto, onToggle: onToggle}) {
   </${Card}>`;
 }
 
-const APP_DATA = "30/12/2026";
+const APP_DATA = "31/12/2026";
 
 function SobreBox({aberto: aberto, onToggle: onToggle}) {
  const sis = useSistema();
