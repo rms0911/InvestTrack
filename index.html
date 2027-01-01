@@ -6780,7 +6780,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.20.1";
+const APP_VER = "v2.21.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -9347,6 +9347,8 @@ function textoSyncCurto(res) {
  };
 }
 
+const SYNC_AVISOS_FRASE = 2;
+
 function nomeClsSync(c) {
  return c === "FX" ? "Dólar" : AT[c] && AT[c].short || c;
 }
@@ -9355,6 +9357,7 @@ function textoSyncTela(classe, res) {
  if (!res) return null;
  const tudo = classe === "ALL", pre = tudo ? "" : nomeClsSync(classe) + ": ", erros = res.erros || [];
  const nt = res.notas && res.notas.length ? " · " + res.notas.join(" · ") : "";
+ const mais = erros.slice(SYNC_AVISOS_FRASE), resumo = resumeErros(erros, SYNC_AVISOS_FRASE);
  if (res.semConexao) return {
   t: "err",
   v: pre + TXT_SEM_CONEXAO
@@ -9369,15 +9372,18 @@ function textoSyncTela(classe, res) {
  };
  if (res.n === 0 && erros.length) return {
   t: "err",
-  v: pre + resumeErros(erros)
+  v: pre + resumo,
+  mais: mais
  };
  if (tudo) return {
   t: "ok",
-  v: "✓ " + res.n + (erros.length ? " atualizadas" : " cotações atualizadas") + textoFontes(res) + (erros.length ? " · " + resumeErros(erros) : "")
+  v: "✓ " + res.n + (erros.length ? " atualizadas" : " cotações atualizadas") + textoFontes(res) + (erros.length ? " · " + resumo : ""),
+  mais: mais
  };
  if (erros.length) return {
   t: "ok",
-  v: "✓ " + pre + res.n + " atualizada(s)" + nt + " · " + resumeErros(erros)
+  v: "✓ " + pre + res.n + " atualizada(s)" + nt + " · " + resumo,
+  mais: mais
  };
  return {
   t: "ok",
@@ -17736,6 +17742,7 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
  useEffect(() => {
   if (busy) setMsg(null);
  }, [ busy ]);
+ const [avisosDe, setAvisosDe] = useState(null);
  const [manual, setManual] = useState({});
  const [fxInput, setFxInput] = useState("");
  const [openGrp, setOpenGrp] = useState({});
@@ -17781,6 +17788,8 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
   t: "info",
   v: sync.item || "Atualizando " + (busy === "ALL" ? "todas as classes" : nomeCls(busy)) + "..."
  } : sync.msg;
+ const maisAvisos = !busy && msgSync && msgSync.mais || [];
+ const avisosAbertos = maisAvisos.length > 0 && avisosDe === msgSync.em;
  const upd = classe => {
   if (!busy) sync.roda(classe);
  };
@@ -17863,7 +17872,24 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
     </div>
     ${avisos.length > 0 && html`<div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-sm font-medium text-amber-700 space-y-1">${avisos.map((a, i) => html`<div key=${i}>${a}</div>`)}</div>`}
     ${msgSync && html`<div role="status" className=${"border rounded-xl px-4 py-2.5 text-sm font-medium flex items-center justify-between gap-3 " + MC[msgSync.t]}>
-      <span className="min-w-0">${msgSync.v}</span>
+      ${maisAvisos.length > 0 ? html`<div role="button" tabIndex="0" aria-expanded=${avisosAbertos} title=${avisosAbertos ? "Recolher os avisos" : "Ver todos os avisos"}
+        onClick=${() => setAvisosDe(avisosAbertos ? null : msgSync.em)}
+        onKeyDown=${e => {
+  if (e.key === "Enter" || e.key === " ") {
+   e.preventDefault();
+   setAvisosDe(avisosAbertos ? null : msgSync.em);
+  }
+ }}
+        className="min-w-0 cursor-pointer select-none">
+        <div>${msgSync.v} ${avisosAbertos ? "▴" : "▾"}</div>
+        ${avisosAbertos && html`<div className="space-y-1" style=${{
+  marginTop: 6,
+  paddingTop: 6,
+  borderTop: "1px solid currentColor"
+ }}>
+          ${maisAvisos.map((a, i) => html`<div key=${i}>• ${a}</div>`)}
+        </div>`}
+      </div>` : html`<span className="min-w-0">${msgSync.v}</span>`}
       ${!busy && html`<span className="flex items-center gap-2 flex-shrink-0">
         <span className="text-[10px] whitespace-nowrap">🕒 ${fmtTs(msgSync.em)}</span>
         <button onClick=${sync.fechaMsg} title="Fechar mensagem" aria-label="Fechar mensagem" className="px-2 text-sm font-bold">✕</button>
