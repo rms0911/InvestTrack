@@ -6780,7 +6780,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.20.0";
+const APP_VER = "v2.20.1";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -9344,6 +9344,44 @@ function textoSyncCurto(res) {
  return {
   t: "ok",
   v: "✓ " + res.n + " atualizada(s)"
+ };
+}
+
+function nomeClsSync(c) {
+ return c === "FX" ? "Dólar" : AT[c] && AT[c].short || c;
+}
+
+function textoSyncTela(classe, res) {
+ if (!res) return null;
+ const tudo = classe === "ALL", pre = tudo ? "" : nomeClsSync(classe) + ": ", erros = res.erros || [];
+ const nt = res.notas && res.notas.length ? " · " + res.notas.join(" · ") : "";
+ if (res.semConexao) return {
+  t: "err",
+  v: pre + TXT_SEM_CONEXAO
+ };
+ if (res.semResposta) return {
+  t: "err",
+  v: pre + TXT_SEM_RESPOSTA
+ };
+ if (res.cancelado) return {
+  t: "info",
+  v: "⏹ " + pre + "cancelado — " + res.n + " atualizada(s) antes do clique, e elas ficam."
+ };
+ if (res.n === 0 && erros.length) return {
+  t: "err",
+  v: pre + resumeErros(erros)
+ };
+ if (tudo) return {
+  t: "ok",
+  v: "✓ " + res.n + (erros.length ? " atualizadas" : " cotações atualizadas") + textoFontes(res) + (erros.length ? " · " + resumeErros(erros) : "")
+ };
+ if (erros.length) return {
+  t: "ok",
+  v: "✓ " + pre + res.n + " atualizada(s)" + nt + " · " + resumeErros(erros)
+ };
+ return {
+  t: "ok",
+  v: "✓ " + pre + res.n + (classe === "RENDA_FIXA" ? " índice(s) atualizado(s)" : " cotação(ões) atualizada(s)") + nt
  };
 }
 
@@ -17695,6 +17733,9 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
  const {assets: assets, rates: rates, manualPx: manualPx, manualFx: manualFx, brapiToken: brapiToken, alphaKey: alphaKey, twelveKey: twelveKey, lastSyncCls: lastSyncCls} = state;
  const busy = sync.ativo;
  const [msg, setMsg] = useState(null);
+ useEffect(() => {
+  if (busy) setMsg(null);
+ }, [ busy ]);
  const [manual, setManual] = useState({});
  const [fxInput, setFxInput] = useState("");
  const [openGrp, setOpenGrp] = useState({});
@@ -17735,71 +17776,16 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
   RENDA_FIXA: 1
  };
  const ORDEM = [ "ACAO", "FII", "ETF_IR", "ETF_US", "RENDA_FIXA", "CRIPTO" ];
- const nomeCls = c => c === "FX" ? "Dólar" : AT[c]?.short || c;
- const fimCancelado = (pre, n) => ({
+ const nomeCls = nomeClsSync;
+ const msgSync = busy ? {
   t: "info",
-  v: "⏹ " + pre + "cancelado — " + n + " atualizada(s) antes do clique, e elas ficam."
- });
- const upd = async classe => {
-  if (busy) return;
-  setMsg({
-   t: "info",
-   v: "Atualizando " + nomeCls(classe) + "..."
-  });
-  const res = await sync.roda(classe, v => setMsg({
-   t: "info",
-   v: v
-  }));
-  if (!res) return;
-  const nome = nomeCls(classe);
-  if (res.semConexao) setMsg({
-   t: "err",
-   v: nome + ": " + TXT_SEM_CONEXAO
-  }); else if (res.semResposta) setMsg({
-   t: "err",
-   v: nome + ": " + TXT_SEM_RESPOSTA
-  }); else if (res.cancelado) setMsg(fimCancelado(nome + ": ", res.n)); else if (res.n === 0 && res.erros.length) setMsg({
-   t: "err",
-   v: nome + ": " + resumeErros(res.erros)
-  }); else if (res.erros.length) setMsg({
-   t: "ok",
-   v: "✓ " + nome + ": " + res.n + " atualizada(s)" + (res.notas && res.notas.length ? " · " + res.notas.join(" · ") : "") + " · " + resumeErros(res.erros)
-  }); else {
-   const unid = classe === "RENDA_FIXA" ? " índice(s) atualizado(s)" : " cotação(ões) atualizada(s)";
-   const nt = res.notas && res.notas.length ? " · " + res.notas.join(" · ") : "";
-   setMsg({
-    t: "ok",
-    v: "✓ " + nome + ": " + res.n + unid + nt
-   });
-  }
+  v: sync.item || "Atualizando " + (busy === "ALL" ? "todas as classes" : nomeCls(busy)) + "..."
+ } : sync.msg;
+ const upd = classe => {
+  if (!busy) sync.roda(classe);
  };
- const updAll = async () => {
-  if (busy) return;
-  setMsg({
-   t: "info",
-   v: "Atualizando todas as classes..."
-  });
-  const res = await sync.roda("ALL", v => setMsg({
-   t: "info",
-   v: v
-  }));
-  if (!res) return;
-  if (res.semConexao) setMsg({
-   t: "err",
-   v: TXT_SEM_CONEXAO
-  }); else if (res.semResposta) setMsg({
-   t: "err",
-   v: TXT_SEM_RESPOSTA
-  }); else if (res.cancelado) setMsg(fimCancelado("", res.n)); else if (res.n === 0 && res.erros.length) setMsg({
-   t: "err",
-   v: resumeErros(res.erros)
-  }); else if (res.erros.length) setMsg({
-   t: "ok",
-   v: "✓ " + res.n + " atualizadas" + textoFontes(res) + " · " + resumeErros(res.erros)
-  }); else setMsg({
-   t: "ok",
-   v: "✓ " + res.n + " cotações atualizadas" + textoFontes(res)
-  });
+ const updAll = () => {
+  if (!busy) sync.roda("ALL");
  };
  const pendentes = Object.entries(manual).filter(([t, v]) => {
   const n = parseFloat((v || "").toString().replace(",", "."));
@@ -17876,6 +17862,13 @@ function QuotesPage({state: state, dispatch: dispatch, sync: sync}) {
       </div>
     </div>
     ${avisos.length > 0 && html`<div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-sm font-medium text-amber-700 space-y-1">${avisos.map((a, i) => html`<div key=${i}>${a}</div>`)}</div>`}
+    ${msgSync && html`<div role="status" className=${"border rounded-xl px-4 py-2.5 text-sm font-medium flex items-center justify-between gap-3 " + MC[msgSync.t]}>
+      <span className="min-w-0">${msgSync.v}</span>
+      ${!busy && html`<span className="flex items-center gap-2 flex-shrink-0">
+        <span className="text-[10px] whitespace-nowrap">🕒 ${fmtTs(msgSync.em)}</span>
+        <button onClick=${sync.fechaMsg} title="Fechar mensagem" aria-label="Fechar mensagem" className="px-2 text-sm font-bold">✕</button>
+      </span>`}
+    </div>`}
     ${msg && html`<div className=${"border rounded-xl px-4 py-2.5 text-sm font-medium " + MC[msg.t]}>${msg.v}</div>`}
     <${YahooAvisoLinha}/>
 
@@ -25605,19 +25598,16 @@ function useSync(state, dispatch) {
  stRef.current = state;
  const [fim, setFim] = useState(null);
  const fimRef = useRef(null);
- const roda = async (classe, onMsg) => {
+ const [msg, setMsg] = useState(null);
+ const roda = async classe => {
   if (sigRef.current) return null;
   const sig = criaSinal();
   sigRef.current = sig;
   setAtivo(classe);
   setItem("");
-  const aviso = v => {
-   setItem(v);
-   if (onMsg) onMsg(v);
-  };
   let res;
   try {
-   res = classe === "ALL" ? await syncCotacoes(stRef.current, dispatch, aviso, sig) : await syncClasse(stRef.current, dispatch, classe, aviso, sig);
+   res = classe === "ALL" ? await syncCotacoes(stRef.current, dispatch, setItem, sig) : await syncClasse(stRef.current, dispatch, classe, setItem, sig);
   } catch (e) {
    res = {
     n: 0,
@@ -25629,6 +25619,10 @@ function useSync(state, dispatch) {
   setAtivo(null);
   setItem("");
   setFim(textoSyncCurto(res));
+  setMsg({
+   ...textoSyncTela(classe, res),
+   em: (new Date).toISOString()
+  });
   if (fimRef.current) clearTimeout(fimRef.current);
   fimRef.current = setTimeout(() => {
    fimRef.current = null;
@@ -25640,12 +25634,15 @@ function useSync(state, dispatch) {
   const s = sigRef.current;
   if (s) s.cancela();
  };
+ const fechaMsg = () => setMsg(null);
  return {
   ativo: ativo,
   item: item,
   fim: fim,
+  msg: msg,
   roda: roda,
-  cancela: cancela
+  cancela: cancela,
+  fechaMsg: fechaMsg
  };
 }
 
