@@ -4907,7 +4907,10 @@ function criaRelogio(setOcupado, setEtapa, setMsg) {
 const DT_CFG_PADRAO = {
  modo: "ano",
  de: "",
- ate: ""
+ ate: "",
+ dash: "YTD",
+ dashDe: "",
+ dashAte: ""
 };
 
 const BCB_CFG_PADRAO = {
@@ -6777,7 +6780,7 @@ function reducer(s, a) {
 
 const LS_KEY = (TEM_SEED_EMBUTIDO() ? "it_v8" : "it_v8_vazio") + GAVETA_SUF;
 
-const APP_VER = "v2.19.1";
+const APP_VER = "v2.20.0";
 
 const verTela = v => String(v || "").replace(/\s*STABLE$/, "");
 
@@ -14207,6 +14210,33 @@ const PERIODO_AJUDA = {
 
 const rotPer = p => p === "CY" ? "CY " + CURRENT_YEAR : p;
 
+const DASH_MIN = "2019-07", DASH_MAX = "2035-12";
+
+const dashMesesOk = (de, ate) => [ de, ate ].every(v => /^\d{4}-(0[1-9]|1[0-2])$/.test(v || "") && v >= DASH_MIN && v <= DASH_MAX) && de <= ate;
+
+function dashPadrao(dtCfg) {
+ const c = dtCfg || DT_CFG_PADRAO, ym = v => ({
+  y: +v.slice(0, 4),
+  m: +v.slice(5, 7) - 1
+ });
+ if (c.dash === "custom" && dashMesesOk(c.dashDe, c.dashAte)) return {
+  p: "custom",
+  de: ym(c.dashDe),
+  ate: ym(c.dashAte)
+ };
+ return {
+  p: c.dash !== "custom" && PERIODOS.includes(c.dash) ? c.dash : "YTD",
+  de: {
+   y: CURRENT_YEAR,
+   m: 0
+  },
+  ate: {
+   y: CURRENT_YEAR,
+   m: CURRENT_MONTH
+  }
+ };
+}
+
 const CURRENT_YEAR = Math.max(_NOW.getFullYear(), 2019);
 
 const CURRENT_MONTH = _NOW.getFullYear() < 2019 ? 6 : _NOW.getMonth();
@@ -15068,15 +15098,13 @@ function fabricaRotuloFatia(fMin, fMax) {
 function Dashboard({state: state}) {
  const {assets: assets, rates: rates} = state;
  const desde = primeiroMesDado(state);
- const [periodo, setPeriodo] = useState("YTD");
- const [customStart, setCustomStart] = useState({
-  y: CURRENT_YEAR,
-  m: 0
- });
- const [customEnd, setCustomEnd] = useState({
-  y: CURRENT_YEAR,
-  m: CURRENT_MONTH
- });
+ const padr = useMemo(() => dashPadrao(state.dtCfg), [ state.dtCfg ]);
+ const [perSel, setPeriodo] = useState(null);
+ const [iniSel, setCustomStart] = useState(null);
+ const [fimSel, setCustomEnd] = useState(null);
+ const periodo = perSel || padr.p, customStart = iniSel || padr.de, customEnd = fimSel || padr.ate;
+ const rotCustom = `${MESES[customStart.m]}/${customStart.y} → ${MESES[customEnd.m]}/${customEnd.y}`;
+ const rotAtual = periodo === "custom" ? rotCustom : rotPer(periodo);
  const [selClasses, setSelClasses] = useState(() => classesComDados(state));
  const [selTickers, setSelTickers] = useState(new Set);
  const [fProvTicker, setFProvTicker] = useState("");
@@ -15788,7 +15816,7 @@ function Dashboard({state: state}) {
       <${Card} className=${(expEvo ? "lg:col-span-2" : "lg:col-span-1") + " p-5 flex flex-col"}>
         <div className="flex items-center justify-between mb-3 flex-wrap gap-2 flex-shrink-0">
           <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest">
-            Evolução Patrimonial · ${periodo === "custom" ? `${MESES[customStart.m]}/${customStart.y} → ${MESES[customEnd.m]}/${customEnd.y}` : rotPer(periodo)}${graoEvo ? " · " + GRAO_ROTULO[graoEvo] : ""}
+            Evolução Patrimonial · ${rotAtual}${graoEvo ? " · " + GRAO_ROTULO[graoEvo] : ""}
           </h3>
           ${selTickers.size > 0 && html`<span className="text-xs text-blue-500 font-semibold">${selTickers.size} ativo(s)</span>`}
         </div>
@@ -15979,7 +16007,7 @@ function Dashboard({state: state}) {
       <${Card} className=${(expDiv ? "lg:col-span-3" : "lg:col-span-2") + " p-5 flex flex-col"}>
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest">
-            Proventos · ${rotPer(periodo)}
+            Proventos · ${rotAtual}
             ${selTickers.size > 0 && html`<span className="ml-1 text-blue-400 font-normal">(${selTickers.size} selecionados)</span>`}
           </h3>
           <div className="flex items-center gap-3 text-xs">
@@ -16031,7 +16059,7 @@ function Dashboard({state: state}) {
         <${RodapeGrafico} aberto=${expDiv} onClick=${() => setExpDiv(!expDiv)} grao=${graoDiv} onGrao=${setGraoDiv}/>
       </${Card}>
       <${Card} className=${(expDiv ? "hidden " : "") + "p-5"}>
-        <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Maiores Retornos · ${rotPer(periodo)}</h3>
+        <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Maiores Retornos · ${rotAtual}</h3>
         <div className="space-y-2">
           ${ranked.slice(0, 5).map((a, i) => html`<div key=${a.id} className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -16043,7 +16071,7 @@ function Dashboard({state: state}) {
           </div>`)}
         </div>
         <div className="mt-3 pt-3 border-t border-slate-50">
-          <p className="text-xs font-bold text-slate-300 uppercase tracking-widest mb-2">Maiores Pagadores · ${rotPer(periodo)}</p>
+          <p className="text-xs font-bold text-slate-300 uppercase tracking-widest mb-2">Maiores Pagadores · ${rotAtual}</p>
           ${allTickers.map(t => ({
   t: t,
   tp: tickerType(t),
@@ -23759,25 +23787,45 @@ function DataCfgBox({cfg: cfg, onSalvar: onSalvar, aberto: aberto, onToggle: onT
  const [modo, setModo] = useState(c.modo === "fixo" ? "fixo" : "ano");
  const [de, setDe] = useState(c.de || CURRENT_YEAR + "-01-01");
  const [ate, setAte] = useState(c.ate || CURRENT_YEAR + "-12-31");
+ const pd = dashPadrao(c), ymTx = o => o.y + "-" + String(o.m + 1).padStart(2, "0");
+ const [dash, setDash] = useState(pd.p);
+ const [dashDe, setDashDe] = useState(ymTx(pd.de));
+ const [dashAte, setDashAte] = useState(ymTx(pd.ate));
  const [ok, setOk] = useState(false);
+ useEffect(() => {
+  setModo(c.modo === "fixo" ? "fixo" : "ano");
+  setDe(c.de || CURRENT_YEAR + "-01-01");
+  setAte(c.ate || CURRENT_YEAR + "-12-31");
+  setDash(pd.p);
+  setDashDe(ymTx(pd.de));
+  setDashAte(ymTx(pd.ate));
+ }, [ c.modo, c.de, c.ate, c.dash, c.dashDe, c.dashAte ]);
  const recolhivel = !!onToggle;
- const invalido = modo === "fixo" && (!de || !ate || de > ate);
+ const invFixo = modo === "fixo" && (!de || !ate || de > ate);
+ const invDash = dash === "custom" && !dashMesesOk(dashDe, dashAte);
+ const invalido = invFixo || invDash;
  const salvar = () => {
   if (invalido) return;
   if (modo === "fixo" && barraAno([ [ de, "Data inicial" ], [ ate, "Data final" ] ])) return;
-  onSalvar(modo === "fixo" ? {
-   modo: "fixo",
-   de: de,
-   ate: ate
-  } : {
-   modo: "ano",
-   de: "",
-   ate: ""
+  onSalvar({
+   ...modo === "fixo" ? {
+    modo: "fixo",
+    de: de,
+    ate: ate
+   } : {
+    modo: "ano",
+    de: "",
+    ate: ""
+   },
+   dash: dash,
+   dashDe: dash === "custom" ? dashDe : "",
+   dashAte: dash === "custom" ? dashAte : ""
   });
   setOk(true);
   setTimeout(() => setOk(false), 1800);
  };
  const fmt = d => d ? d.split("-").reverse().join("/") : "—";
+ const fMes = v => MESES[+v.slice(5, 7) - 1] + "/" + v.slice(0, 4);
  const selo = c.modo === "fixo" && c.de && c.ate ? html`<span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">${fmt(c.de)} – ${fmt(c.ate)}</span>` : html`<span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">Ano vigente (${CURRENT_YEAR})</span>`;
  const OPC = (id, rot, sub) => html`<button key=${id} onClick=${() => setModo(id)}
     className=${"flex-1 text-left px-3 py-2 rounded-xl border transition-all " + (modo === id ? "border-blue-500 bg-blue-50" : "border-slate-200 bg-white hover:border-slate-300")}>
@@ -23785,16 +23833,18 @@ function DataCfgBox({cfg: cfg, onSalvar: onSalvar, aberto: aberto, onToggle: onT
     <div className="text-[10px] text-slate-400 mt-0.5">${sub}</div>
   </button>`;
  return html`<${Card} className="p-5 space-y-3">
-    <h3 className=${"font-bold text-slate-700 flex items-center gap-2" + (recolhivel ? " cursor-pointer select-none" : "")}
+    <h3 className=${"font-bold text-slate-700 flex items-center gap-2 flex-wrap" + (recolhivel ? " cursor-pointer select-none" : "")}
       onClick=${onToggle || undefined}>
       <span className="w-7 h-7 bg-amber-100 rounded-lg flex items-center justify-center text-sm">📆</span>
       Configuração de Data
       ${selo}
+      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">Dashboard: ${pd.p === "custom" ? fMes(ymTx(pd.de)) + " – " + fMes(ymTx(pd.ate)) : rotPer(pd.p)}</span>
       ${recolhivel && html`<span className="ml-auto text-xs text-slate-400 font-normal flex-shrink-0">${aberto ? "▼" : "▶"}</span>`}
     </h3>
     <div className="space-y-3" style=${{
   display: !recolhivel || aberto ? "" : "none"
  }}>
+      <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Telas de eventos</p>
       <p className="text-xs text-slate-400 leading-relaxed">
         Define com que intervalo os filtros de data <b>nascem</b> nas telas de eventos
         (Operações, Proventos, Subscrições, Sobras e IRPF). Não filtra nada por conta
@@ -23814,7 +23864,32 @@ function DataCfgBox({cfg: cfg, onSalvar: onSalvar, aberto: aberto, onToggle: onT
         <input type="date" max="9999-12-31" className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
           value=${ate} onInput=${e => setAte(e.target.value)}/>
       </div>`}
-      ${invalido && html`<p className="text-[11px] font-bold text-red-500">Preencha as duas datas, com a inicial antes da final.</p>`}
+      ${invFixo && html`<p className="text-[11px] font-bold text-red-500">Preencha as duas datas, com a inicial antes da final.</p>`}
+      <div className="border-t border-slate-100 pt-3 space-y-3">
+        <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Dashboard</p>
+        <p className="text-xs text-slate-400 leading-relaxed">
+          Período com que os gráficos do Dashboard <b>abrem</b>. Lá os botões continuam
+          valendo: trocar o período na tela não muda este padrão.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-0.5 bg-slate-100 rounded-xl p-0.5">
+            ${PERIODOS.map(p => html`<button key=${p} onClick=${() => setDash(p)} title=${PERIODO_AJUDA[p] || ""}
+              className=${`px-2 py-1 rounded-lg text-xs font-bold transition-all ${dash === p ? "bg-white text-slate-800 shadow-sm" : "text-slate-400 hover:text-slate-600"}`}>
+              ${p === "custom" ? "📅" : p}
+            </button>`)}
+          </div>
+          <span className="text-xs text-slate-500">${dash === "custom" ? "Período fixo, sempre os mesmos meses" : PERIODO_AJUDA[dash]}</span>
+        </div>
+        ${dash === "custom" && html`<div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs text-slate-400">De</span>
+          <input type="month" min=${DASH_MIN} max=${DASH_MAX} className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
+            value=${dashDe} onInput=${e => setDashDe(e.target.value)}/>
+          <span className="text-xs text-slate-400">até</span>
+          <input type="month" min=${DASH_MIN} max=${DASH_MAX} className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white"
+            value=${dashAte} onInput=${e => setDashAte(e.target.value)}/>
+        </div>`}
+        ${invDash && html`<p className="text-[11px] font-bold text-red-500">Escolha os dois meses, de jul/2019 a dez/2035, com o inicial antes do final.</p>`}
+      </div>
       <button onClick=${salvar} disabled=${invalido}
         className=${"w-full py-2.5 rounded-xl text-sm font-bold transition-all " + (invalido ? "bg-slate-100 text-slate-300 cursor-not-allowed" : ok ? "bg-emerald-600 text-white" : "bg-blue-600 text-white hover:bg-blue-700")}>
         ${ok ? "✓ Salvo!" : "Salvar"}
@@ -24951,7 +25026,7 @@ function TravaBox({aberto: aberto, onToggle: onToggle}) {
   </${Card}>`;
 }
 
-const APP_DATA = "31/12/2026";
+const APP_DATA = "01/01/2027";
 
 function SobreBox({aberto: aberto, onToggle: onToggle}) {
  const sis = useSistema();
